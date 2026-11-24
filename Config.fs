@@ -3,6 +3,7 @@ module Config
 open System.IO
 open System.Reflection
 
+// Keep these in step with Name and Domain in mercury.core.ts. They're compiled into the launcher, so a change needs a rebuild.
 let name = "Mercury"
 let domain = "mercs.dev"
 
