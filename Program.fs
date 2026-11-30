@@ -626,50 +626,40 @@ let startApp xfn =
         .StartWithClassicDesktopLifetime
         [||]
 
+// Parse the "2013" / "2016" client version prefix from a launcher URI,
+// e.g. "mercury-launcher:2016<rest>" -> ticket "<rest>".
+let parseLauncherArgument (mainArg: string) =
+    let prefix = $"{launcherScheme}:"
+
+    if not (mainArg.StartsWith prefix) then
+        Error $"The first argument must be a {launcherScheme} URL."
+    else
+        let value = mainArg.Substring prefix.Length
+
+        match value with
+        | "" -> Ok("", Version.Client2013)
+        | value when value.Length < 4 -> Error "The ticket must start with 2013 or 2016."
+        | value ->
+            match value.Substring(0, 4) with
+            | "2013" -> Ok(value.Substring 4, Version.Client2013)
+            | "2016" -> Ok(value.Substring 4, Version.Client2016)
+            | _ -> Error "The ticket must start with 2013 or 2016."
+
 [<EntryPoint; STAThread>]
 let main args =
     printfn "Starting application"
 
-    let ticketAndVersion =
-        if args = [||] then
-            ""
-        else
-            let mainArg = args[0]
-            let prefix = $"{launcherScheme}:"
-
-            if not (mainArg.StartsWith prefix) then
-                // control.Trigger(ErrorMessage $"The first argument must be a {launcherScheme} URL.")
-                printfn $"The first argument must be a {launcherScheme} URL." |> ignore
-
-                Environment.Exit 1
-
-            mainArg.Substring prefix.Length
-
-    // parse the "2013" / "2016" client version prefix from the start of the
-    // URL, e.g. "mercury-launcher:2016<rest>" -> ticket "<rest>".
     // Without a URL argument this is a plain install run and there is no ticket.
     let ticket, version =
-        match ticketAndVersion with
-        | "" -> "", Version.Client2013
-        | value when value.Length >= 4 ->
-            let version =
-                match value.Substring(0, 4) with
-                | "2013" -> Version.Client2013
-                | "2016" -> Version.Client2016
-                | _ ->
-                    // control.Trigger(ErrorMessage $"The ticket must start with 2013 or 2016.")
-                    printfn $"The ticket must start with 2013 or 2016." |> ignore
-
-                    Environment.Exit 1
-                    Version.Client2013
-
-            value.Substring 4, version
-        | _ ->
-            // control.Trigger(ErrorMessage $"The ticket must start with 2013 or 2016.")
-            printfn $"The ticket must start with 2013 or 2016." |> ignore
-
-            Environment.Exit 1
+        if args = [||] then
             "", Version.Client2013
+        else
+            match parseLauncherArgument args[0] with
+            | Ok parsed -> parsed
+            | Error message ->
+                printfn $"{message}" |> ignore
+                Environment.Exit 1
+                "", Version.Client2013
 
     // start app as a thread
     startApp (init ticket version)
