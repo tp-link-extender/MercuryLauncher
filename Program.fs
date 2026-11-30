@@ -15,6 +15,7 @@ open Microsoft.Win32
 type ErrorType =
     | VersionTooLong
     | VersionMissing
+    | VersionInvalid
     | VersionFailedToGet of HttpStatusCode
     | FailedToGet of string * HttpStatusCode
     | FailedToDownload of string * exn
@@ -46,7 +47,9 @@ let url = $"https://{domain}"
 let setupUrl = $"https://setup.{domain}"
 let authUrl = $"{url}/negotiate" // /Login/Negotiate.ashx
 
-let joinUrl ticket year =
+let joinUrl (ticket: string) year =
+    let ticket = Uri.EscapeDataString ticket
+
     match year with
     // the 2013 client fetches its join script through WinInet, which under Wine fails to read the HTTPS response (the client just shows "Unable to join game"), so use plain HTTP there. the 2016 client uses a newer HTTP stack and handles HTTPS fine. use the www host so the request is not redirected to HTTPS first. the join script is signed and the ticket is single-use, so this does not let the client run untrusted code.
     | Client2013 when Environment.OSVersion.Platform <> PlatformID.Win32NT ->
@@ -79,9 +82,15 @@ let requestVersion (client: HttpClient) v =
     | e -> Error(FailedToConnect e)
 
 let validateVersion (v: string) =
-    if v.Length > 20 then Error VersionTooLong
-    elif v.Length = 0 then Error VersionMissing
-    else Ok v
+    if v.Length > 20 then
+        Error VersionTooLong
+    elif v.Length = 0 then
+        Error VersionMissing
+    elif not (v |> Seq.forall (fun c -> Char.IsAsciiLetterOrDigit c || c = '.' || c = '-' || c = '_')) then
+        // the version is used as a directory name, so only allow characters that can't escape it
+        Error VersionInvalid
+    else
+        Ok v
 
 // add the versions directory to the path
 let versionsPath s = Path.Combine(s, "Versions")
@@ -155,14 +164,14 @@ let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thin
 
             let upd =
                 match Option.ofNullable contentLength with
-                | Some length ->
+                | Some length when length > 0L ->
                     fun (r: int64) ->
                         // THE MEMORY LEAK IS GONE
                         u.Trigger [
                             Progress(float (r * 100L) / float length)
                             Text $"Downloading {thing}... ({r / 1000L}k / {length / 1000L}k)"
                         ]
-                | None -> fun (_: int64) -> ()
+                | _ -> fun (_: int64) -> ()
 
             use stream = response.Content.ReadAsStreamAsync().Result
             use ms = new MemoryStream()
@@ -425,6 +434,12 @@ let handleError (c: Event<Control>) =
                 $"There was an error when trying to get the version from {name}.\n\
                 The version string for {name} is missing."
         )
+    | VersionInvalid ->
+        c.Trigger(
+            ErrorMessage
+                $"There was an error when trying to get the version from {name}.\n\
+                The version string for {name} contains characters that aren't allowed."
+        )
     | VersionFailedToGet code ->
         c.Trigger(
             ErrorMessage
@@ -620,14 +635,15 @@ let main args =
             ""
         else
             let mainArg = args[0]
+            let prefix = $"{launcherScheme}:"
 
-            if not (mainArg.StartsWith launcherScheme) then
+            if not (mainArg.StartsWith prefix) then
                 // control.Trigger(ErrorMessage $"The first argument must be a {launcherScheme} URL.")
                 printfn $"The first argument must be a {launcherScheme} URL." |> ignore
 
                 Environment.Exit 1
 
-            mainArg.Substring(launcherScheme.Length + 1)
+            mainArg.Substring prefix.Length
 
     // parse the "2013" / "2016" client version prefix from the start of the
     // URL, e.g. "mercury-launcher:2016<rest>" -> ticket "<rest>".
