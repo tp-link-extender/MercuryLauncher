@@ -200,9 +200,18 @@ let ungzipClient (data: byte array) =
 
 let untarClient basePath year v (tar: MemoryStream) =
     let path = versionPath basePath year v
+    let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
+    let installParent = yearPath basePath year
+    let stagingDir = Path.Combine(installParent, $".version-{v}-{Path.GetRandomFileName()}")
+    let backupDir = Path.Combine(installParent, $".version-{v}-backup-{Path.GetRandomFileName()}")
+
+    let tryDeleteDirectory directory =
+        try
+            if Directory.Exists directory then
+                Directory.Delete(directory, true)
+        with _ -> ()
 
     try
-        let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
         Directory.CreateDirectory tempDir |> ignore
 
         printfn $"Extracting to temp dir: {tempDir}"
@@ -210,40 +219,44 @@ let untarClient basePath year v (tar: MemoryStream) =
         // extract the tar file
         Formats.Tar.TarFile.ExtractToDirectory(tar, tempDir, true)
 
-        printfn $"Moving to final dir {path}"
+        printfn $"Staging install for {path}"
 
-        // move the temp directory to the final location
+        Directory.CreateDirectory installParent |> ignore
+        Directory.CreateDirectory stagingDir |> ignore
+
+        for filePath in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories) do
+            let relativePath = filePath.Substring(tempDir.Length).TrimStart Path.DirectorySeparatorChar
+            let destPath = Path.Combine(stagingDir, relativePath)
+            let destDir = Path.GetDirectoryName destPath
+
+            if not (Directory.Exists destDir) then
+                Directory.CreateDirectory destDir |> ignore
+
+            File.Copy(filePath, destPath)
+
+        // Keep the existing installation until the full replacement has been copied.
         if Directory.Exists path then
-            Directory.Delete(path, true)
+            Directory.Move(path, backupDir)
 
-        if not (Directory.Exists tempDir) then
-            Error(FailedToInstall("client", Exception "Temporary extraction directory does not exist"))
-        else
-            printfn $"Moving directory from {tempDir}"
+        try
+            Directory.Move(stagingDir, path)
+        with _ ->
+            if Directory.Exists backupDir && not (Directory.Exists path) then
+                Directory.Move(backupDir, path)
 
-            // copy directory contents
-            Directory.CreateDirectory path |> ignore
+            reraise()
 
-            for filePath in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories) do
-                let relativePath = filePath.Substring(tempDir.Length).TrimStart Path.DirectorySeparatorChar
-                let destPath = Path.Combine(path, relativePath)
+        // A leftover backup is preferable to reporting a failed install after the new version is live.
+        tryDeleteDirectory backupDir
+        tryDeleteDirectory tempDir
 
-                // get what parent of the dest path would be
-                let destDir = Path.GetDirectoryName destPath
+        printfn $"Client installed to {path}"
 
-                if not (Directory.Exists destDir) then
-                    Directory.CreateDirectory destDir |> ignore
-
-                File.Copy(filePath, destPath)
-
-            // delete the temp directory
-            Directory.Delete(tempDir, true)
-
-            printfn $"Client installed to {path}"
-
-            Ok(basePath, year, v)
+        Ok(basePath, year, v)
 
     with e ->
+        tryDeleteDirectory stagingDir
+        tryDeleteDirectory tempDir
         Error(FailedToInstall("client", e))
 
 let ensurePath fn (p, year, v) = Ok(File.Exists(fn p year v), p, year, v)
