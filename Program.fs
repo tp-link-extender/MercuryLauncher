@@ -313,29 +313,22 @@ let addToMimeapps (dir: string) (filename: string) =
             x-scheme-handler/{launcherScheme}={filename};\n"
         )
 
-let chmodExec execPath =
-    // chmod the exec
-    let psi =
-        ProcessStartInfo(
-            FileName = "chmod",
-            Arguments = $"+x \"{execPath}\"",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        )
+let runRegistrationCommand fileName (args: string array) =
+    let psi = ProcessStartInfo(FileName = fileName, UseShellExecute = false)
+    args |> Array.iter psi.ArgumentList.Add
 
     try
         use proc = Process.Start psi
         proc.WaitForExit()
 
         if proc.ExitCode <> 0 then
-            let err = proc.StandardError.ReadToEnd()
-            Error(FailedToRegister(Exception $"chmod failed: {err}"))
+            Error(FailedToRegister(Exception $"{fileName} exited with code {proc.ExitCode}"))
         else
             Ok()
     with e ->
         Error(FailedToRegister e)
+
+let chmodExec execPath = runRegistrationCommand "chmod" [| "+x"; execPath |]
 
 let registerURILinux (p, year, v) =
     // let applicationsDir =
@@ -346,8 +339,6 @@ let registerURILinux (p, year, v) =
     let applicationsDir = System.IO.Path.Combine(home, ".local/share/applications")
 
     printfn "%s" applicationsDir
-
-    Directory.CreateDirectory applicationsDir |> ignore
 
     let execPath = launcherPath p year v
     let desktopFilename = $"{name.ToLowerInvariant()}-launcher.desktop"
@@ -367,24 +358,15 @@ MimeType=x-scheme-handler/{launcherScheme};
 """
 
     try
+        Directory.CreateDirectory applicationsDir |> ignore
         File.WriteAllText(desktopPath, desktopContents)
 
-        let chmod =
-            ProcessStartInfo(FileName = "chmod", Arguments = $"+x \"{execPath}\"", UseShellExecute = false)
-
-        Process.Start(chmod).WaitForExit()
-
-        let mime =
-            ProcessStartInfo(
-                FileName = "xdg-mime",
-                Arguments = $"default {desktopFilename} x-scheme-handler/{launcherScheme}",
-                UseShellExecute = false
-            )
-
-        Process.Start(mime).WaitForExit()
-
-        Ok(p, year, v)
-
+        match chmodExec execPath with
+        | Error e -> Error e
+        | Ok () ->
+            match runRegistrationCommand "xdg-mime" [| "default"; desktopFilename; $"x-scheme-handler/{launcherScheme}" |] with
+            | Error e -> Error e
+            | Ok () -> Ok(p, year, v)
     with e ->
         Error(FailedToRegister e)
 
