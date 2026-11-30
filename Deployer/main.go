@@ -167,12 +167,19 @@ func main() {
 
 	// each year gets its own staging directory and output directory, so the
 	// Launcher can fetch per-year clients from setup.<domain>/<year>/...
+	failed := false
+
 	for _, year := range []string{"2013", "2016"} {
 		if err := deployYear(fmt.Sprintf(stagingD, year), output+"/"+year); err != nil {
 			fmt.Printf("Error deploying %s: %v\n", year, err)
 			fmt.Println("Skipping to next year...")
-			continue
+			failed = true
 		}
+	}
+
+	if failed {
+		fmt.Println("Setup deployer finished with errors.")
+		os.Exit(1)
 	}
 
 	fmt.Println("Setup deployer completed successfully.")
