@@ -141,15 +141,13 @@ let getPath year (v: string) =
 
 let downloadBuffer = 8192
 
-let rec readStream (write: byte[] -> int -> unit) (s: Stream) =
+let readStream (write: byte[] -> int -> unit) (s: Stream) =
     let buffer = Array.zeroCreate<byte> downloadBuffer
-    let r = s.Read(buffer, 0, buffer.Length)
+    let mutable bytesRead = s.Read(buffer, 0, buffer.Length)
 
-    if r > 0 then
-        write buffer r
-        readStream write s
-    else
-        ()
+    while bytesRead > 0 do
+        write buffer bytesRead
+        bytesRead <- s.Read(buffer, 0, buffer.Length)
 
 let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thing path =
     try
