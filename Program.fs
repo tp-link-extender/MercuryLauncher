@@ -200,8 +200,8 @@ let ungzipClient (data: byte array) =
     with e ->
         Error(FailedToUnpack e)
 
-let untarClient p year v (tar: MemoryStream) =
-    let path = versionPath p year v
+let untarClient basePath year v (tar: MemoryStream) =
+    let path = versionPath basePath year v
 
     try
         let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
@@ -226,8 +226,8 @@ let untarClient p year v (tar: MemoryStream) =
             // copy directory contents
             Directory.CreateDirectory path |> ignore
 
-            for p in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories) do
-                let relativePath = p.Substring(tempDir.Length).TrimStart Path.DirectorySeparatorChar
+            for filePath in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories) do
+                let relativePath = filePath.Substring(tempDir.Length).TrimStart Path.DirectorySeparatorChar
                 let destPath = Path.Combine(path, relativePath)
 
                 // get what parent of the dest path would be
@@ -236,14 +236,14 @@ let untarClient p year v (tar: MemoryStream) =
                 if not (Directory.Exists destDir) then
                     Directory.CreateDirectory destDir |> ignore
 
-                File.Copy(p, destPath)
+                File.Copy(filePath, destPath)
 
             // delete the temp directory
             Directory.Delete(tempDir, true)
 
             printfn $"Client installed to {path}"
 
-            Ok(p, year, v)
+            Ok(basePath, year, v)
 
     with e ->
         Error(FailedToInstall("client", e))
