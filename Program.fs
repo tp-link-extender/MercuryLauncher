@@ -308,7 +308,7 @@ let registerURIWindows (p, year, v) =
         let commandKey = openKey.CreateSubKey "command"
 
         let exePath = launcherPath p year v
-        commandKey.SetValue("", $"\"{exePath}\" %%1")
+        commandKey.SetValue("", $"\"{exePath}\" \"%%1\"")
 
         Ok(p, year, v)
     with e ->
