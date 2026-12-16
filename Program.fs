@@ -186,12 +186,44 @@ let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thin
     | :? AggregateException as e -> Error(FailedToDownload(thing, e.InnerException))
     | e -> Error(FailedToDownload(thing, e))
 
+// the deployer names each client archive by the first 8 bytes of its SHAKE256 hash, base32-encoded with this alphabet and no padding
+let hashAlphabet = "0123456789abcdefghijklmnopqrstuv"
+
+let base32 (bytes: byte array) =
+    let sb = Text.StringBuilder()
+    let mutable buffer = 0
+    let mutable bits = 0
+
+    for b in bytes do
+        buffer <- (buffer <<< 8) ||| int b
+        bits <- bits + 8
+
+        while bits >= 5 do
+            bits <- bits - 5
+            sb.Append hashAlphabet[(buffer >>> bits) &&& 31] |> ignore
+
+    if bits > 0 then
+        sb.Append hashAlphabet[(buffer <<< (5 - bits)) &&& 31] |> ignore
+
+    sb.ToString()
+
+let verifyClient (v: string) (data: byte array) =
+    // SHAKE256 needs OS support (OpenSSL 1.1.1+ or Windows 11), so skip the check where it isn't available
+    if not Security.Cryptography.Shake256.IsSupported then
+        Ok data
+    elif base32 (Security.Cryptography.Shake256.HashData(data, 8)) = v then
+        Ok data
+    else
+        Error(FailedToUnpack(Exception "The downloaded client does not match its version hash."))
+
 let ungzipClient (data: byte array) =
     // we have the data, we'd like to un-gzip it
     try
         let tar = new MemoryStream()
 
-        (new GZipStream(new MemoryStream(data), CompressionMode.Decompress)).CopyTo tar
+        do
+            use gz = new GZipStream(new MemoryStream(data), CompressionMode.Decompress)
+            gz.CopyTo tar
 
         tar.Seek(0, SeekOrigin.Begin) |> ignore
         Ok tar
@@ -525,6 +557,7 @@ let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) (d, p,
         Ok(p, year, v)
     else
         download client u (setupUrlFor year) "client" v
+        >>= verifyClient v
         >>= trigger u [ Indeterminate true; Text "Unpacking client..." ]
         >>= ungzipClient
         >>= trigger u [ Text "Installing client..." ]
