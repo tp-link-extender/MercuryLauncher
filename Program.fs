@@ -314,18 +314,6 @@ let registerURIWindows (p, year, v) =
     with e ->
         Error(FailedToRegister e)
 
-let addToMimeapps (dir: string) (filename: string) =
-    let mimeappsList = Path.Combine(dir, "mimeapps.list")
-
-    if File.Exists mimeappsList then
-        File.AppendAllText(mimeappsList, $"\nx-scheme-handler/{launcherScheme}={filename};\n")
-    else
-        File.WriteAllText(
-            mimeappsList,
-            $"[Default Applications]\n\
-            x-scheme-handler/{launcherScheme}={filename};\n"
-        )
-
 let runRegistrationCommand fileName (args: string array) =
     let psi = ProcessStartInfo(FileName = fileName, UseShellExecute = false)
     args |> Array.iter psi.ArgumentList.Add
