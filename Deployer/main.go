@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -49,9 +50,15 @@ type ManifestEntry struct {
 	Hash string `json:"hash"`
 }
 
+type LauncherEntry struct {
+	Size int64 `json:"size"`
+	Hash string `json:"hash"`
+}
+
 type ManifestPayload struct {
 	Algorithm string `json:"algorithm"`
 	Years map[string]ManifestEntry `json:"years"`
+	Launchers map[string]LauncherEntry `json:"launchers"`
 }
 
 type Manifest struct {
@@ -87,10 +94,11 @@ func loadSigningKey(path string) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-func buildManifest(years map[string]ManifestEntry, key *ecdsa.PrivateKey) ([]byte, error) {
+func buildManifest(years map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) ([]byte, error) {
 	payload := ManifestPayload{
 		Algorithm: algorithm,
 		Years: years,
+		Launchers: launchers,
 	}
 
 	payloadBytes, err := json.Marshal(payload)
@@ -118,8 +126,8 @@ func buildManifest(years map[string]ManifestEntry, key *ecdsa.PrivateKey) ([]byt
 	return append(data, '\n'), nil
 }
 
-func writeManifest(outputDir string, years map[string]ManifestEntry, key *ecdsa.PrivateKey) error {
-	data, err := buildManifest(years, key)
+func writeManifest(outputDir string, years map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) error {
+	data, err := buildManifest(years, launchers, key)
 	if err != nil {
 		return err
 	}
@@ -306,12 +314,22 @@ func main() {
 		}
 	}
 
+	launcherEntries := map[string]LauncherEntry{}
+
 	for launcherName, path := range launchers {
 		launcherData, err := os.ReadFile(path)
 		if err != nil {
 			fmt.Printf("Error reading launcher %s: %v\n", launcherName, err)
 			os.Exit(1)
 		}
+
+		platform := "linux-x64"
+		if strings.HasSuffix(launcherName, ".exe") {
+			platform = "win-x64"
+		}
+
+		sum := sha3.Sum256(launcherData)
+		launcherEntries[platform] = LauncherEntry{Size: int64(len(launcherData)), Hash: hex.EncodeToString(sum[:])}
 
 		// copy launcher to output directory
 		outputLauncherFile, err := os.Create(output + "/" + launcherName)
@@ -352,7 +370,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := writeManifest(output, years, key); err != nil {
+	if err := writeManifest(output, years, launcherEntries, key); err != nil {
 		fmt.Printf("Error writing manifest: %v\n", err)
 		os.Exit(1)
 	}

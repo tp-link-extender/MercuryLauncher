@@ -28,10 +28,10 @@ func generateTestKey(t *testing.T) *ecdsa.PrivateKey {
 	return key
 }
 
-func goTestManifest(t *testing.T, key *ecdsa.PrivateKey, years map[string]ManifestEntry) (Manifest, ManifestPayload) {
+func goTestManifest(t *testing.T, key *ecdsa.PrivateKey, years map[string]ManifestEntry, launchers map[string]LauncherEntry) (Manifest, ManifestPayload) {
 	t.Helper()
 
-	data, err := buildManifest(years, key)
+	data, err := buildManifest(years, launchers, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,12 @@ func TestBuildManifestSignsPayload(t *testing.T) {
 		"2016": {Version: "version-2016", Size: 456, Hash: strings.Repeat("b", 64)},
 	}
 
-	_, payload := goTestManifest(t, key, years)
+	launchers := map[string]LauncherEntry{
+		"win-x64": {Size: 789, Hash: strings.Repeat("c", 64)},
+		"linux-x64": {Size: 101, Hash: strings.Repeat("d", 64)},
+	}
+
+	_, payload := goTestManifest(t, key, years, launchers)
 
 	if payload.Algorithm != "sha3-256" {
 		t.Errorf("algorithm = %q, want sha3-256", payload.Algorithm)
@@ -124,6 +129,16 @@ func TestBuildManifestSignsPayload(t *testing.T) {
 	for year, want := range years {
 		if got := payload.Years[year]; got != want {
 			t.Errorf("year %s = %+v, want %+v", year, got, want)
+		}
+	}
+
+	if len(payload.Launchers) != 2 {
+		t.Fatalf("launchers = %d, want 2", len(payload.Launchers))
+	}
+
+	for platform, want := range launchers {
+		if got := payload.Launchers[platform]; got != want {
+			t.Errorf("launcher %s = %+v, want %+v", platform, got, want)
 		}
 	}
 }
@@ -181,7 +196,8 @@ func TestDeployYearHashesAndManifestWritesAtomically(t *testing.T) {
 	}
 
 	years := map[string]ManifestEntry{"2013": entry}
-	if err := writeManifest(manifestDir, years, key); err != nil {
+	launchers := map[string]LauncherEntry{"win-x64": {Size: 42, Hash: strings.Repeat("e", 64)}}
+	if err := writeManifest(manifestDir, years, launchers, key); err != nil {
 		t.Fatal(err)
 	}
 
