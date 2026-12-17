@@ -83,12 +83,14 @@ let requestVersion (client: HttpClient) v =
     | e -> Error(FailedToConnect e)
 
 let validateVersion (v: string) =
-    if v.Length > 20 then
-        Error VersionTooLong
-    elif v.Length = 0 then
+    if v.Length = 0 then
         Error VersionMissing
-    elif not (v |> Seq.forall (fun c -> Char.IsAsciiLetterOrDigit c || c = '.' || c = '-' || c = '_')) then
-        // the version is used as a directory name, so only allow characters that can't escape it
+    elif v.Length > 13 then
+        Error VersionTooLong
+    elif v.Length < 13 then
+        Error VersionInvalid
+    elif not (v |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'v'))) then
+        // the deployer names each version with 13 characters of base32 using the alphabet 0-9 and a-v, so only allow exactly that
         Error VersionInvalid
     else
         Ok v
@@ -520,7 +522,7 @@ let handleError (c: Event<Control>) =
         c.Trigger(
             ErrorMessage
                 $"There was an error when trying to get the version from {name}.\n\
-                The version string for {name} contains characters that aren't allowed."
+                The version string for {name} must be 13 characters from 0-9 and a-v."
         )
     | VersionFailedToGet code ->
         c.Trigger(
