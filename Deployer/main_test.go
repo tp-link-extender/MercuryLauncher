@@ -1,0 +1,221 @@
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/sha3"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func generateTestKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return key
+}
+
+func goTestManifest(t *testing.T, key *ecdsa.PrivateKey, years map[string]ManifestEntry) (Manifest, ManifestPayload) {
+	t.Helper()
+
+	data, err := buildManifest(years, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var manifest Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+
+	payloadBytes, err := base64.StdEncoding.DecodeString(manifest.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signature, err := base64.StdEncoding.DecodeString(manifest.Signature)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	digest := sha256.Sum256(payloadBytes)
+	if !ecdsa.VerifyASN1(&key.PublicKey, digest[:], signature) {
+		t.Fatal("manifest signature did not verify")
+	}
+
+	var payload ManifestPayload
+	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
+		t.Fatal(err)
+	}
+
+	return manifest, payload
+}
+
+func TestLoadSigningKey(t *testing.T) {
+	key := generateTestKey(t)
+
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "key.pem")
+	pemData := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+
+	if err := os.WriteFile(keyPath, pemData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := loadSigningKey(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !loaded.Equal(key) {
+		t.Error("loaded key differs from the generated key")
+	}
+
+	if _, err := loadSigningKey(filepath.Join(dir, "missing.pem")); err == nil {
+		t.Error("a missing signing key was accepted")
+	}
+
+	invalidPath := filepath.Join(dir, "invalid.pem")
+	if err := os.WriteFile(invalidPath, []byte("not a key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := loadSigningKey(invalidPath); err == nil {
+		t.Error("an invalid signing key was accepted")
+	}
+}
+
+func TestBuildManifestSignsPayload(t *testing.T) {
+	key := generateTestKey(t)
+
+	years := map[string]ManifestEntry{
+		"2013": {Version: "version-2013", Size: 123, Hash: strings.Repeat("a", 64)},
+		"2016": {Version: "version-2016", Size: 456, Hash: strings.Repeat("b", 64)},
+	}
+
+	_, payload := goTestManifest(t, key, years)
+
+	if payload.Algorithm != "sha3-256" {
+		t.Errorf("algorithm = %q, want sha3-256", payload.Algorithm)
+	}
+
+	if len(payload.Years) != 2 {
+		t.Fatalf("years = %d, want 2", len(payload.Years))
+	}
+
+	for year, want := range years {
+		if got := payload.Years[year]; got != want {
+			t.Errorf("year %s = %+v, want %+v", year, got, want)
+		}
+	}
+}
+
+func TestDeployYearHashesAndManifestWritesAtomically(t *testing.T) {
+	key := generateTestKey(t)
+	root := t.TempDir()
+
+	stagingDir := filepath.Join(root, "staging", "2013")
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(stagingDir, "file.txt"), []byte("hello setup"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestDir := filepath.Join(root, "setup")
+	if err := os.MkdirAll(manifestDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	outputDir := filepath.Join(manifestDir, "2013")
+	entry, err := deployYear(stagingDir, outputDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	decodedVersion, err := encoding.DecodeString(entry.Version)
+	if err != nil || len(decodedVersion) != 8 {
+		t.Fatalf("version %q is not a 13 character encoded hash: %v", entry.Version, err)
+	}
+
+	archive, err := os.ReadFile(filepath.Join(outputDir, entry.Version))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if entry.Size != int64(len(archive)) {
+		t.Errorf("entry size = %d, want %d", entry.Size, len(archive))
+	}
+
+	sum := sha3.Sum256(archive)
+	if entry.Hash != hex.EncodeToString(sum[:]) {
+		t.Errorf("entry hash = %q, want %q", entry.Hash, hex.EncodeToString(sum[:]))
+	}
+
+	versionFile, err := os.ReadFile(filepath.Join(outputDir, "version"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(versionFile) != entry.Version {
+		t.Errorf("version file = %q, want %q", versionFile, entry.Version)
+	}
+
+	years := map[string]ManifestEntry{"2013": entry}
+	if err := writeManifest(manifestDir, years, key); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(manifestDir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var manifest Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+
+	payloadBytes, err := base64.StdEncoding.DecodeString(manifest.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signature, err := base64.StdEncoding.DecodeString(manifest.Signature)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	digest := sha256.Sum256(payloadBytes)
+	if !ecdsa.VerifyASN1(&key.PublicKey, digest[:], signature) {
+		t.Error("written manifest signature did not verify")
+	}
+
+	matches, err := filepath.Glob(filepath.Join(manifestDir, ".manifest-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(matches) != 0 {
+		t.Errorf("temporary manifest files left behind: %v", matches)
+	}
+}

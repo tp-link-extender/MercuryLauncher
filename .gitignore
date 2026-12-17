@@ -4,4 +4,5 @@
 /Deployer/staging*
 /Deployer/setup
 /Deployer/launchers
+/Deployer/signing-key.pem
 /out
