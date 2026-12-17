@@ -216,21 +216,7 @@ let verifyClient (v: string) (data: byte array) =
     else
         Error(FailedToUnpack(Exception "The downloaded client does not match its version hash."))
 
-let ungzipClient (data: byte array) =
-    // we have the data, we'd like to un-gzip it
-    try
-        let tar = new MemoryStream()
-
-        do
-            use gz = new GZipStream(new MemoryStream(data), CompressionMode.Decompress)
-            gz.CopyTo tar
-
-        tar.Seek(0, SeekOrigin.Begin) |> ignore
-        Ok tar
-    with e ->
-        Error(FailedToUnpack e)
-
-let untarClient basePath year v (tar: MemoryStream) =
+let untarClient basePath year v (data: byte array) =
     let path = versionPath basePath year v
     let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
     let installParent = yearPath basePath year
@@ -248,8 +234,10 @@ let untarClient basePath year v (tar: MemoryStream) =
 
         printfn $"Extracting to temp dir: {tempDir}"
 
-        // extract the tar file
-        Formats.Tar.TarFile.ExtractToDirectory(tar, tempDir, true)
+        // decompress straight into the extractor so the unpacked client is never held in memory
+        do
+            use gz = new GZipStream(new MemoryStream(data), CompressionMode.Decompress)
+            Formats.Tar.TarFile.ExtractToDirectory(gz, tempDir, true)
 
         printfn $"Staging install for {path}"
 
@@ -557,9 +545,7 @@ let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) (d, p,
     else
         download client u (setupUrlFor year) "client" v
         >>= verifyClient v
-        >>= trigger u [ Indeterminate true; Text "Unpacking client..." ]
-        >>= ungzipClient
-        >>= trigger u [ Text "Installing client..." ]
+        >>= trigger u [ Indeterminate true; Text "Installing client..." ]
         >>= untarClient p year v
 
 let downloadAndInstallLauncher (client: HttpClient) (u: Event<Update list>) (d, p, year, v) =
