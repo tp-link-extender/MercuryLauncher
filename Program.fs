@@ -140,51 +140,70 @@ let getPath year (v: string) =
     Ok(path |> Path.Combine, year, v)
 
 let downloadBuffer = 8192
+// the deployer's client archive is compressed, and the launcher is a single-file bundle; bound both so a response without Content-Length cannot fill the disk
+let maxClientDownloadSize = 2L * 1024L * 1024L * 1024L
+let maxLauncherDownloadSize = 512L * 1024L * 1024L
 
-let readStream (write: byte[] -> int -> unit) (s: Stream) =
+let copyWithLimit (source: Stream) (destination: Stream) maxSize thing (onProgress: int64 -> unit) =
     let buffer = Array.zeroCreate<byte> downloadBuffer
-    let mutable bytesRead = s.Read(buffer, 0, buffer.Length)
+    let mutable total = 0L
+    let mutable bytesRead = source.Read(buffer, 0, buffer.Length)
 
     while bytesRead > 0 do
-        write buffer bytesRead
-        bytesRead <- s.Read(buffer, 0, buffer.Length)
+        total <- total + int64 bytesRead
 
-let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thing path =
-    try
-        use response =
-            client.GetAsync($"{baseUrl}/{path}", HttpCompletionOption.ResponseHeadersRead).Result
+        if total > maxSize then
+            raise (InvalidOperationException $"The {thing} download exceeded the maximum allowed size of {maxSize} bytes.")
 
-        u.Trigger [ Indeterminate false ]
+        destination.Write(buffer, 0, bytesRead)
+        onProgress total
+        bytesRead <- source.Read(buffer, 0, buffer.Length)
 
-        match response.StatusCode with
-        | HttpStatusCode.OK ->
-            let contentLength = response.Content.Headers.ContentLength
+let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thing path maxSize (consume: string -> Result<'a, ErrorType>) : Result<'a, ErrorType> =
+    let tempPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
 
-            let upd =
-                match Option.ofNullable contentLength with
-                | Some length when length > 0L ->
-                    fun (r: int64) ->
-                        // THE MEMORY LEAK IS GONE
-                        u.Trigger [
-                            Progress(float (r * 100L) / float length)
-                            Text $"Downloading {thing}... ({r / 1000L}k / {length / 1000L}k)"
-                        ]
-                | _ -> fun (_: int64) -> ()
+    let downloaded =
+        try
+            use response =
+                client.GetAsync($"{baseUrl}/{path}", HttpCompletionOption.ResponseHeadersRead).Result
 
-            use stream = response.Content.ReadAsStreamAsync().Result
-            use ms = new MemoryStream()
+            u.Trigger [ Indeterminate false ]
 
-            let write (b: byte[]) (r: int) =
-                ms.Write(b, 0, r)
-                upd ms.Length
+            match response.StatusCode with
+            | HttpStatusCode.OK ->
+                let contentLength = response.Content.Headers.ContentLength
 
-            readStream write stream
+                if contentLength.HasValue && contentLength.Value > maxSize then
+                    Error(FailedToDownload(thing, InvalidOperationException $"The {thing} download is larger than the maximum allowed size of {maxSize} bytes."))
+                else
+                    let upd =
+                        match Option.ofNullable contentLength with
+                        | Some length when length > 0L ->
+                            fun (r: int64) ->
+                                u.Trigger [
+                                    Progress(float (r * 100L) / float length)
+                                    Text $"Downloading {thing}... ({r / 1000L}k / {length / 1000L}k)"
+                                ]
+                        | _ -> fun (_: int64) -> ()
 
-            Ok(ms.ToArray())
-        | code -> Error(FailedToGet(thing, code))
-    with
-    | :? AggregateException as e -> Error(FailedToDownload(thing, e.InnerException))
-    | e -> Error(FailedToDownload(thing, e))
+                    use stream = response.Content.ReadAsStreamAsync().Result
+                    use output = File.Create tempPath
+
+                    copyWithLimit stream output maxSize thing upd
+                    Ok()
+            | code -> Error(FailedToGet(thing, code))
+        with
+        | :? AggregateException as e -> Error(FailedToDownload(thing, e.InnerException))
+        | e -> Error(FailedToDownload(thing, e))
+
+    match downloaded with
+    | Error e ->
+        try File.Delete tempPath with _ -> ()
+        Error e
+    | Ok () ->
+        try consume tempPath
+        finally
+            try File.Delete tempPath with _ -> ()
 
 // the deployer names each client archive by the first 8 bytes of its SHAKE256 hash, base32-encoded with this alphabet and no padding
 let hashAlphabet = "0123456789abcdefghijklmnopqrstuv"
@@ -207,16 +226,21 @@ let base32 (bytes: byte array) =
 
     sb.ToString()
 
-let verifyClient (v: string) (data: byte array) =
+let verifyClient (v: string) (path: string) =
     // SHAKE256 needs OS support (OpenSSL 1.1.1+ or Windows 11), so skip the check where it isn't available
     if not Security.Cryptography.Shake256.IsSupported then
-        Ok data
-    elif base32 (Security.Cryptography.Shake256.HashData(data, 8)) = v then
-        Ok data
+        Ok path
     else
-        Error(FailedToUnpack(Exception "The downloaded client does not match its version hash."))
+        let hash =
+            use stream = File.OpenRead path
+            Security.Cryptography.Shake256.HashData(stream, 8)
 
-let untarClient basePath year v (data: byte array) =
+        if base32 hash = v then
+            Ok path
+        else
+            Error(FailedToUnpack(Exception "The downloaded client does not match its version hash."))
+
+let untarClient basePath year v (archivePath: string) =
     let path = versionPath basePath year v
     let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
     let installParent = yearPath basePath year
@@ -234,9 +258,9 @@ let untarClient basePath year v (data: byte array) =
 
         printfn $"Extracting to temp dir: {tempDir}"
 
-        // decompress straight into the extractor so the unpacked client is never held in memory
+        // decompress straight from the archive file into the extractor so the unpacked client and the compressed archive are never held in memory
         do
-            use gz = new GZipStream(new MemoryStream(data), CompressionMode.Decompress)
+            use gz = new GZipStream(File.OpenRead archivePath, CompressionMode.Decompress)
             Formats.Tar.TarFile.ExtractToDirectory(gz, tempDir, true)
 
         printfn $"Staging install for {path}"
@@ -526,11 +550,11 @@ let trigger (u: Event<Update list>) updates d =
     u.Trigger updates
     Ok d
 
-let saveLauncher (p, year, v) (data: byte array) =
+let saveLauncher (p, year, v) (sourcePath: string) =
     let path = launcherPath p year v
 
     try
-        File.WriteAllBytes(path, data)
+        File.Copy(sourcePath, path, true)
         Ok(p, year, v)
     with e ->
         Error(FailedToInstall("launcher", e))
@@ -543,18 +567,18 @@ let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) (d, p,
     if d then
         Ok(p, year, v)
     else
-        download client u (setupUrlFor year) "client" v
-        >>= verifyClient v
-        >>= trigger u [ Indeterminate true; Text "Installing client..." ]
-        >>= untarClient p year v
+        download client u (setupUrlFor year) "client" v maxClientDownloadSize (fun archivePath ->
+            verifyClient v archivePath
+            >>= trigger u [ Indeterminate true; Text "Installing client..." ]
+            >>= untarClient p year v)
 
 let downloadAndInstallLauncher (client: HttpClient) (u: Event<Update list>) (d, p, year, v) =
     if d then
         Ok(p, year, v)
     else
-        download client u setupUrl "launcher" (launcherFilename ())
-        >>= trigger u [ Text "Installing launcher..." ]
-        >>= saveLauncher (p, year, v)
+        download client u setupUrl "launcher" (launcherFilename ()) maxLauncherDownloadSize (fun downloadPath ->
+            trigger u [ Text "Installing launcher..." ] downloadPath
+            >>= saveLauncher (p, year, v))
 
 let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket year (p, _, v) =
     if ticket = "" then
