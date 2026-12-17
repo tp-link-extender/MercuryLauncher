@@ -468,7 +468,6 @@ MimeType=x-scheme-handler/{launcherScheme};
 let checkThatItLaunchedCorrectly (p: Process) =
     if p.HasExited then Error ClientNotFound else Ok()
 
-// clear old versions of this client year only, leaving the other year's installation (e.g. 2013 alongside 2016) untouched. only completed "version-*" installs are removed, so another launcher's in-progress ".version-*" staging or backup folders survive, and the folder this launcher is running from is kept since Windows cannot delete it.
 // clear old versions of this client year only, leaving the other year's installation (e.g. 2013 alongside 2016) untouched. only completed "version-*" installs and leftover backups older than a day are removed, so another launcher's in-progress ".version-*" staging or recent backup folders survive, and the folder this launcher is running from is kept since Windows cannot delete it.
 let clearOldVersions (p: string) year v () =
     let path = yearPath p year
