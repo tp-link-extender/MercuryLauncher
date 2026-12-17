@@ -10,6 +10,8 @@ open System.Formats.Tar
 open System.Net
 open System.Net.Http
 open System
+open System.Security.Cryptography
+open System.Text.Json
 open Window
 open Microsoft.Win32
 
@@ -17,12 +19,14 @@ type ErrorType =
     | VersionTooLong
     | VersionMissing
     | VersionInvalid
-    | VersionFailedToGet of HttpStatusCode
+    | ManifestFailedToGet of HttpStatusCode
+    | ManifestInvalid of string
+    | ManifestSignatureInvalid
     | FailedToGet of string * HttpStatusCode
     | FailedToDownload of string * exn
     | FailedToInstall of string * exn
     | FailedToConnect of exn
-    | FailedToUnpack of exn
+    | ClientMismatch of string
     | ClientNotFound
     | FailedToRemoveOldVersions of int
     | FailedToLaunch of exn
@@ -32,6 +36,11 @@ type ErrorType =
 type Version =
     | Client2013
     | Client2016
+
+type ManifestEntry =
+    { Version: string
+      Size: int64
+      Hash: string }
 
 let versionString =
     function
@@ -58,11 +67,6 @@ let joinUrl (ticket: string) year =
     | Client2013 -> $"https://{domain}/game/join?ticket=%s{ticket}"
     | Client2016 -> $"https://{domain}/game/join/2016?ticket=%s{ticket}"
 
-let versionUrls =
-    [ Client2013, $"{setupUrl}/2013/version"
-      Client2016, $"{setupUrl}/2016/version" ]
-    |> Map.ofList
-
 let setupUrlFor =
     function
     | Client2013 -> $"{setupUrl}/2013"
@@ -70,17 +74,6 @@ let setupUrlFor =
 
 let launcherScheme = $"{name.ToLowerInvariant()}-launcher"
 let authTicket = "test" // LRORL
-
-let requestVersion (client: HttpClient) v =
-    try
-        use response = (client.GetAsync versionUrls[v]).Result
-
-        match response.StatusCode with
-        | HttpStatusCode.OK -> Ok(response.Content.ReadAsStringAsync().Result)
-        | code -> Error(VersionFailedToGet code)
-    with
-    | :? AggregateException as e -> Error(FailedToConnect e.InnerException)
-    | e -> Error(FailedToConnect e)
 
 let validateVersion (v: string) =
     if v.Length = 0 then
@@ -208,40 +201,151 @@ let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thin
         finally
             try File.Delete tempPath with _ -> ()
 
-// the deployer names each client archive by the first 8 bytes of its SHAKE256 hash, base32-encoded with this alphabet and no padding
-let hashAlphabet = "0123456789abcdefghijklmnopqrstuv"
+let setupSigningPublicKey =
+    """-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEgwzvXJNaycl/FzlIeWIfRDE0b+Ud
+6dDHV6QkDOuiKjajQC/zReqATMILOK1991Tqv70VLkcYJJrn1tHlrhiqxg==
+-----END PUBLIC KEY-----"""
 
-let base32 (bytes: byte array) =
-    let sb = Text.StringBuilder()
-    let mutable buffer = 0
-    let mutable bits = 0
+let maxManifestSize = 64 * 1024
 
-    for b in bytes do
-        buffer <- (buffer <<< 8) ||| int b
-        bits <- bits + 8
+let tryGetProperty (name: string) (element: JsonElement) : Result<JsonElement, ErrorType> =
+    let mutable value = Unchecked.defaultof<JsonElement>
 
-        while bits >= 5 do
-            bits <- bits - 5
-            sb.Append hashAlphabet[(buffer >>> bits) &&& 31] |> ignore
-
-    if bits > 0 then
-        sb.Append hashAlphabet[(buffer <<< (5 - bits)) &&& 31] |> ignore
-
-    sb.ToString()
-
-let verifyClient (v: string) (path: string) =
-    // SHAKE256 needs OS support (OpenSSL 1.1.1+ or Windows 11), so skip the check where it isn't available
-    if not Security.Cryptography.Shake256.IsSupported then
-        Ok path
+    if element.ValueKind = JsonValueKind.Object && element.TryGetProperty(name, &value) then
+        Ok value
     else
-        let hash =
-            use stream = File.OpenRead path
-            Security.Cryptography.Shake256.HashData(stream, 8)
+        Error(ManifestInvalid $"The manifest is missing the '{name}' field.")
 
-        if base32 hash = v then
-            Ok path
+let getString (name: string) (element: JsonElement) : Result<string, ErrorType> =
+    if element.ValueKind = JsonValueKind.String then
+        match element.GetString() with
+        | null -> Error(ManifestInvalid $"The manifest field '{name}' must be a string.")
+        | value -> Ok value
+    else
+        Error(ManifestInvalid $"The manifest field '{name}' must be a string.")
+
+let getPositiveSize (name: string) (element: JsonElement) : Result<int64, ErrorType> =
+    let mutable size = 0L
+
+    if element.ValueKind = JsonValueKind.Number && element.TryGetInt64(&size) && size > 0L then
+        Ok size
+    else
+        Error(ManifestInvalid $"The manifest field '{name}' must be a positive integer.")
+
+let isValidSha3Hash (hash: string) =
+    hash.Length = 64
+    && (hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+
+let decodeManifestOuter (bytes: byte array) : Result<byte array * byte array, ErrorType> =
+    try
+        use document = JsonDocument.Parse bytes
+        let root = document.RootElement
+
+        tryGetProperty "payload" root
+        >>= getString "payload"
+        >>= fun payload ->
+            tryGetProperty "signature" root
+            >>= getString "signature"
+            >>= fun signature ->
+                try
+                    Ok(Convert.FromBase64String payload, Convert.FromBase64String signature)
+                with :? FormatException ->
+                    Error(ManifestInvalid "The manifest payload and signature must be valid base64.")
+    with :? JsonException as e ->
+        Error(ManifestInvalid $"The manifest is not valid JSON: {e.Message}")
+
+let verifyManifestSignature (payload: byte array) (signature: byte array) =
+    try
+        use ecdsa = ECDsa.Create()
+        ecdsa.ImportFromPem setupSigningPublicKey
+        ecdsa.VerifyData(payload, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
+    with _ -> false
+
+let parseManifestPayload (payload: byte array) year : Result<ManifestEntry, ErrorType> =
+    try
+        use document = JsonDocument.Parse payload
+        let root = document.RootElement
+
+        tryGetProperty "algorithm" root
+        >>= getString "algorithm"
+        >>= fun algorithm ->
+            if algorithm <> "sha3-256" then
+                Error(ManifestInvalid $"The manifest uses unsupported hash algorithm '{algorithm}'.")
+            else
+                tryGetProperty "years" root
+                >>= fun years ->
+                    tryGetProperty (versionString year) years
+                    >>= fun entry ->
+                        tryGetProperty "version" entry
+                        >>= getString "version"
+                        >>= fun version ->
+                            validateVersion version
+                            >>= fun version ->
+                                tryGetProperty "size" entry
+                                >>= getPositiveSize "size"
+                                >>= fun size ->
+                                    tryGetProperty "hash" entry
+                                    >>= getString "hash"
+                                    >>= fun hash ->
+                                        if isValidSha3Hash hash then
+                                            Ok { Version = version; Size = size; Hash = hash }
+                                        else
+                                            Error(ManifestInvalid "The manifest hash must be 64 lowercase hexadecimal characters.")
+    with :? JsonException as e ->
+        Error(ManifestInvalid $"The manifest payload is not valid JSON: {e.Message}")
+
+let requestManifest (client: HttpClient) year : Result<ManifestEntry, ErrorType> =
+    let downloaded =
+        try
+            use response = client.GetAsync($"{setupUrl}/manifest.json", HttpCompletionOption.ResponseHeadersRead).Result
+
+            match response.StatusCode with
+            | HttpStatusCode.OK ->
+                let contentLength = response.Content.Headers.ContentLength
+
+                if contentLength.HasValue && contentLength.Value > int64 maxManifestSize then
+                    Error(ManifestInvalid $"The manifest is larger than the maximum allowed size of {maxManifestSize} bytes.")
+                else
+                    use stream = response.Content.ReadAsStreamAsync().Result
+                    use output = new MemoryStream()
+                    copyWithLimit stream output (int64 maxManifestSize) "setup manifest" ignore
+                    Ok(output.ToArray())
+            | code -> Error(ManifestFailedToGet code)
+        with
+        | :? AggregateException as e -> Error(FailedToConnect e.InnerException)
+        | :? InvalidOperationException as e -> Error(ManifestInvalid e.Message)
+        | e -> Error(FailedToConnect e)
+
+    match downloaded with
+    | Error e -> Error e
+    | Ok bytes ->
+        decodeManifestOuter bytes
+        >>= fun (payload, signature) ->
+            if verifyManifestSignature payload signature then
+                parseManifestPayload payload year
+            else
+                Error ManifestSignatureInvalid
+
+let verifyClient (manifest: ManifestEntry) (path: string) =
+    try
+        let size = FileInfo(path).Length
+
+        if size <> manifest.Size then
+            Error(ClientMismatch $"The downloaded client archive is {size} bytes, but the manifest specifies {manifest.Size} bytes.")
         else
-            Error(FailedToUnpack(Exception "The downloaded client does not match its version hash."))
+            let hash: byte array =
+                use stream = File.OpenRead path
+                Sha3.sha3_256_stream stream
+
+            let hashString = Convert.ToHexString(hash).ToLowerInvariant()
+
+            if hashString = manifest.Hash then
+                Ok path
+            else
+                Error(ClientMismatch "The downloaded client archive does not match the SHA3-256 hash in the manifest.")
+    with e ->
+        Error(FailedToDownload("client", e))
 
 let extractTar (source: Stream) (destination: string) =
     let root = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -522,11 +626,24 @@ let handleError (c: Event<Control>) =
                 $"There was an error when trying to get the version from {name}.\n\
                 The version string for {name} must be 13 characters from 0-9 and a-v."
         )
-    | VersionFailedToGet code ->
+    | ManifestFailedToGet code ->
         c.Trigger(
             ErrorMessage
-                $"There was an error when trying to get the version from {name}.\n\
+                $"There was an error when trying to get the setup manifest from {name}.\n\
                 The server returned a {code} status code."
+        )
+    | ManifestInvalid message ->
+        c.Trigger(
+            ErrorMessage
+                $"The setup manifest from {name} is invalid.\n\
+                \n\
+                Details: {message}"
+        )
+    | ManifestSignatureInvalid ->
+        c.Trigger(
+            ErrorMessage
+                $"The setup manifest from {name} could not be verified.\n\
+                Please try again or check for updates."
         )
     | FailedToGet(thing, code) ->
         c.Trigger(
@@ -558,12 +675,12 @@ let handleError (c: Event<Control>) =
                 \n\
                 Details: {ex.Message}"
         )
-    | FailedToUnpack ex ->
+    | ClientMismatch message ->
         c.Trigger(
             ErrorMessage
-                $"Failed to unpack the {name} client.\n\
+                $"The downloaded {name} client failed verification.\n\
                 \n\
-                Details: {ex.Message}"
+                Details: {message}"
         )
     | ClientNotFound ->
         c.Trigger(
@@ -624,12 +741,12 @@ let yes x a =
     x ()
     Ok a
 
-let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) (d, p, year, v) =
+let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) (manifest: ManifestEntry) (d, p, year, v) =
     if d then
         Ok(p, year, v)
     else
-        download client u (setupUrlFor year) "client" v maxClientDownloadSize (fun archivePath ->
-            verifyClient v archivePath
+        download client u (setupUrlFor year) "client" manifest.Version maxClientDownloadSize (fun archivePath ->
+            verifyClient manifest archivePath
             >>= trigger u [ Indeterminate true; Text "Installing client..." ]
             >>= untarClient p year v)
 
@@ -668,29 +785,29 @@ let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     use client = new HttpClient()
 
     let result =
-        requestVersion client year
+        requestManifest client year
         >>= log
-        >>= validateVersion
-        >>= getPath year
-        >>= log
-        >>= trigger u [ Text "Getting client..." ]
-        >>= ensurePath playerPath
-        >>= log
-        >>= trigger u [ Text "Downloading client..." ]
-        >>= downloadAndInstallClient client u
-        >>= ensurePath launcherPath
-        >>= log
-        >>= trigger u [ Text "Downloading launcher..." ]
-        >>= downloadAndInstallLauncher client u
-        >>= log
-        >>= yes (fun () -> log "register time" |> ignore)
-        >>= trigger u [ Text "Registering protocol..." ]
-        >>= (if Environment.OSVersion.Platform = PlatformID.Win32NT then
-                 registerURIWindows
-             else
-                 registerURILinux)
-        >>= yes (fun () -> log "registered" |> ignore)
-        >>= launchAndComplete c u ticket year
+        >>= fun manifest ->
+            getPath year manifest.Version
+            >>= log
+            >>= trigger u [ Text "Getting client..." ]
+            >>= ensurePath playerPath
+            >>= log
+            >>= trigger u [ Text "Downloading client..." ]
+            >>= downloadAndInstallClient client u manifest
+            >>= ensurePath launcherPath
+            >>= log
+            >>= trigger u [ Text "Downloading launcher..." ]
+            >>= downloadAndInstallLauncher client u
+            >>= log
+            >>= yes (fun () -> log "register time" |> ignore)
+            >>= trigger u [ Text "Registering protocol..." ]
+            >>= (if Environment.OSVersion.Platform = PlatformID.Win32NT then
+                     registerURIWindows
+                 else
+                     registerURILinux)
+            >>= yes (fun () -> log "registered" |> ignore)
+            >>= launchAndComplete c u ticket year
 
     match result with
     | Ok _ ->
