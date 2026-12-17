@@ -563,11 +563,14 @@ let trigger (u: Event<Update list>) updates d =
 
 let saveLauncher (p, year, v) (sourcePath: string) =
     let path = launcherPath p year v
+    let tempPath = Path.Combine(Path.GetDirectoryName path, $".{Path.GetFileName path}.{Path.GetRandomFileName()}")
 
     try
-        File.Copy(sourcePath, path, true)
+        File.Copy(sourcePath, tempPath)
+        File.Move(tempPath, path, true)
         Ok(p, year, v)
     with e ->
+        try File.Delete tempPath with _ -> ()
         Error(FailedToInstall("launcher", e))
 
 let yes x a =
