@@ -375,6 +375,17 @@ let runRegistrationCommand fileName (args: string array) =
 
 let chmodExec execPath = runRegistrationCommand "chmod" [| "+x"; execPath |]
 
+let escapeDesktopExecArg (value: string) =
+    let sb = Text.StringBuilder()
+
+    for c in value do
+        match c with
+        | '\\' | '"' | '`' | '$' -> sb.Append('\\').Append(c) |> ignore
+        | '%' -> sb.Append("%%") |> ignore
+        | _ -> sb.Append(c) |> ignore
+
+    sb.ToString()
+
 let registerURILinux (p, year, v) =
     // let applicationsDir =
     //     Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData, "share/applications")
@@ -394,7 +405,7 @@ let registerURILinux (p, year, v) =
 [Desktop Entry]
 Name={name} Launcher
 Comment=Handle {launcherScheme} links
-Exec="{execPath}" %%U
+Exec="{escapeDesktopExecArg execPath}" %%U
 Type=Application
 Terminal=false
 NoDisplay=false
