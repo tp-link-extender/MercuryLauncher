@@ -27,6 +27,7 @@ type ErrorType =
     | FailedToInstall of string * exn
     | FailedToConnect of exn
     | ClientMismatch of string
+    | LauncherMismatch of string
     | ClientNotFound
     | FailedToRemoveOldVersions of int
     | FailedToLaunch of exn
@@ -41,6 +42,14 @@ type ManifestEntry =
     { Version: string
       Size: int64
       Hash: string }
+
+type LauncherEntry =
+    { Size: int64
+      Hash: string }
+
+type SetupManifest =
+    { Client: ManifestEntry
+      Launcher: LauncherEntry }
 
 let versionString =
     function
@@ -262,40 +271,64 @@ let verifyManifestSignature (payload: byte array) (signature: byte array) =
         ecdsa.VerifyData(payload, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
     with _ -> false
 
-let parseManifestPayload (payload: byte array) year : Result<ManifestEntry, ErrorType> =
+let launcherPlatform () =
+    if Environment.OSVersion.Platform = PlatformID.Win32NT then
+        "win-x64"
+    else
+        "linux-x64"
+
+let parseManifestPayload (payload: byte array) year : Result<SetupManifest, ErrorType> =
     try
         use document = JsonDocument.Parse payload
         let root = document.RootElement
 
-        tryGetProperty "algorithm" root
-        >>= getString "algorithm"
-        >>= fun algorithm ->
-            if algorithm <> "sha3-256" then
-                Error(ManifestInvalid $"The manifest uses unsupported hash algorithm '{algorithm}'.")
-            else
-                tryGetProperty "years" root
-                >>= fun years ->
-                    tryGetProperty (versionString year) years
-                    >>= fun entry ->
-                        tryGetProperty "version" entry
-                        >>= getString "version"
-                        >>= fun version ->
-                            validateVersion version
+        let client =
+            tryGetProperty "algorithm" root
+            >>= getString "algorithm"
+            >>= fun algorithm ->
+                if algorithm <> "sha3-256" then
+                    Error(ManifestInvalid $"The manifest uses unsupported hash algorithm '{algorithm}'.")
+                else
+                    tryGetProperty "years" root
+                    >>= fun years ->
+                        tryGetProperty (versionString year) years
+                        >>= fun entry ->
+                            tryGetProperty "version" entry
+                            >>= getString "version"
                             >>= fun version ->
-                                tryGetProperty "size" entry
-                                >>= getPositiveSize "size"
-                                >>= fun size ->
-                                    tryGetProperty "hash" entry
-                                    >>= getString "hash"
-                                    >>= fun hash ->
-                                        if isValidSha3Hash hash then
-                                            Ok { Version = version; Size = size; Hash = hash }
-                                        else
-                                            Error(ManifestInvalid "The manifest hash must be 64 lowercase hexadecimal characters.")
+                                validateVersion version
+                                >>= fun version ->
+                                    tryGetProperty "size" entry
+                                    >>= getPositiveSize "size"
+                                    >>= fun size ->
+                                        tryGetProperty "hash" entry
+                                        >>= getString "hash"
+                                        >>= fun hash ->
+                                            if isValidSha3Hash hash then
+                                                Ok { Version = version; Size = size; Hash = hash }
+                                            else
+                                                Error(ManifestInvalid "The manifest hash must be 64 lowercase hexadecimal characters.")
+
+        client
+        >>= fun client ->
+            tryGetProperty "launchers" root
+            >>= fun launchers ->
+                tryGetProperty (launcherPlatform ()) launchers
+                >>= fun entry ->
+                    tryGetProperty "size" entry
+                    >>= getPositiveSize "size"
+                    >>= fun size ->
+                        tryGetProperty "hash" entry
+                        >>= getString "hash"
+                        >>= fun hash ->
+                            if isValidSha3Hash hash then
+                                Ok { Client = client; Launcher = { Size = size; Hash = hash } }
+                            else
+                                Error(ManifestInvalid "The launcher hash must be 64 lowercase hexadecimal characters.")
     with :? JsonException as e ->
         Error(ManifestInvalid $"The manifest payload is not valid JSON: {e.Message}")
 
-let requestManifest (client: HttpClient) year : Result<ManifestEntry, ErrorType> =
+let requestManifest (client: HttpClient) year : Result<SetupManifest, ErrorType> =
     let downloaded =
         try
             use response = client.GetAsync($"{setupUrl}/manifest.json", HttpCompletionOption.ResponseHeadersRead).Result
@@ -346,6 +379,26 @@ let verifyClient (manifest: ManifestEntry) (path: string) =
                 Error(ClientMismatch "The downloaded client archive does not match the SHA3-256 hash in the manifest.")
     with e ->
         Error(FailedToDownload("client", e))
+
+let verifyLauncher (entry: LauncherEntry) (path: string) =
+    try
+        let size = FileInfo(path).Length
+
+        if size <> entry.Size then
+            Error(LauncherMismatch $"The downloaded launcher is {size} bytes, but the manifest specifies {entry.Size} bytes.")
+        else
+            let hash: byte array =
+                use stream = File.OpenRead path
+                Sha3.sha3_256_stream stream
+
+            let hashString = Convert.ToHexString(hash).ToLowerInvariant()
+
+            if hashString = entry.Hash then
+                Ok path
+            else
+                Error(LauncherMismatch "The downloaded launcher does not match the SHA3-256 hash in the manifest.")
+    with e ->
+        Error(FailedToDownload("launcher", e))
 
 let extractTar (source: Stream) (destination: string) =
     let root = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
@@ -682,6 +735,13 @@ let handleError (c: Event<Control>) =
                 \n\
                 Details: {message}"
         )
+    | LauncherMismatch message ->
+        c.Trigger(
+            ErrorMessage
+                $"The downloaded {name} launcher failed verification.\n\
+                \n\
+                Details: {message}"
+        )
     | ClientNotFound ->
         c.Trigger(
             ErrorMessage
@@ -750,12 +810,13 @@ let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) (manif
             >>= trigger u [ Indeterminate true; Text "Installing client..." ]
             >>= untarClient p year v)
 
-let downloadAndInstallLauncher (client: HttpClient) (u: Event<Update list>) (d, p, year, v) =
+let downloadAndInstallLauncher (client: HttpClient) (u: Event<Update list>) (manifest: SetupManifest) (d, p, year, v) =
     if d then
         Ok(p, year, v)
     else
         download client u setupUrl "launcher" (launcherFilename ()) maxLauncherDownloadSize (fun downloadPath ->
-            trigger u [ Text "Installing launcher..." ] downloadPath
+            verifyLauncher manifest.Launcher downloadPath
+            >>= trigger u [ Text "Installing launcher..." ]
             >>= saveLauncher (p, year, v))
 
 let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket year (p, _, v) =
@@ -788,17 +849,17 @@ let init ticket year (c: Event<Control>) (u: Event<Update list>) =
         requestManifest client year
         >>= log
         >>= fun manifest ->
-            getPath year manifest.Version
+            getPath year manifest.Client.Version
             >>= log
             >>= trigger u [ Text "Getting client..." ]
             >>= ensurePath playerPath
             >>= log
             >>= trigger u [ Text "Downloading client..." ]
-            >>= downloadAndInstallClient client u manifest
+            >>= downloadAndInstallClient client u manifest.Client
             >>= ensurePath launcherPath
             >>= log
             >>= trigger u [ Text "Downloading launcher..." ]
-            >>= downloadAndInstallLauncher client u
+            >>= downloadAndInstallLauncher client u manifest
             >>= log
             >>= yes (fun () -> log "register time" |> ignore)
             >>= trigger u [ Text "Registering protocol..." ]
