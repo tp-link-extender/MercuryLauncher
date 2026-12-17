@@ -6,6 +6,7 @@ open FSharp.Core.Result
 open System.IO
 open System.Diagnostics
 open System.IO.Compression
+open System.Formats.Tar
 open System.Net
 open System.Net.Http
 open System
@@ -240,6 +241,43 @@ let verifyClient (v: string) (path: string) =
         else
             Error(FailedToUnpack(Exception "The downloaded client does not match its version hash."))
 
+let extractTar (source: Stream) (destination: string) =
+    let root = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+    let rootPrefix = root + string Path.DirectorySeparatorChar
+
+    let resolveEntryPath (entry: TarEntry) =
+        let target = Path.GetFullPath(Path.Combine(root, entry.Name))
+
+        if target <> root && not (target.StartsWith(rootPrefix, StringComparison.Ordinal)) then
+            raise (InvalidOperationException $"The tar entry '{entry.Name}' would be extracted outside the destination directory.")
+
+        target
+
+    use reader = new TarReader(source)
+
+    let mutable entry = reader.GetNextEntry()
+
+    while not (isNull entry) do
+        let target = resolveEntryPath entry
+
+        match entry.EntryType with
+        | TarEntryType.RegularFile
+        | TarEntryType.V7RegularFile
+        | TarEntryType.ContiguousFile ->
+            let parent = Path.GetDirectoryName target
+
+            if not (String.IsNullOrEmpty parent) then
+                Directory.CreateDirectory parent |> ignore
+
+            use output = File.Create target
+
+            if not (isNull entry.DataStream) then
+                entry.DataStream.CopyTo output
+        | TarEntryType.Directory -> Directory.CreateDirectory target |> ignore
+        | entryType -> raise (InvalidOperationException $"The tar entry '{entry.Name}' has unsupported type {entryType}.")
+
+        entry <- reader.GetNextEntry()
+
 let untarClient basePath year v (archivePath: string) =
     let path = versionPath basePath year v
     let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
@@ -258,10 +296,10 @@ let untarClient basePath year v (archivePath: string) =
 
         printfn $"Extracting to temp dir: {tempDir}"
 
-        // decompress straight from the archive file into the extractor so the unpacked client and the compressed archive are never held in memory
+        // decompress straight from the archive file and only extract regular files and directories so symlink entries cannot redirect the copy that follows
         do
             use gz = new GZipStream(File.OpenRead archivePath, CompressionMode.Decompress)
-            Formats.Tar.TarFile.ExtractToDirectory(gz, tempDir, true)
+            extractTar gz tempDir
 
         printfn $"Staging install for {path}"
 
