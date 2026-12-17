@@ -16,15 +16,15 @@ import (
 )
 
 const (
-	output   = "./setup"
-	name     = "Mercury"
-	staging  = "./staging"
+	output = "./setup"
+	name = "Mercury"
+	staging = "./staging"
 	stagingD = staging + "/%s"
 )
 
 var launchers = map[string]string{
 	name + "Launcher_win-x64.exe": "./launchers/" + name + "Launcher.exe",
-	name + "Launcher_linux-x64":   "./launchers/" + name + "Launcher",
+	name + "Launcher_linux-x64": "./launchers/" + name + "Launcher",
 }
 
 var encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
@@ -107,15 +107,30 @@ func deployYear(stagingDir, outputDir string) error {
 
 	fmt.Printf("Staging files written to output directory in %s\n", time.Since(start))
 
-	// create or overwrite the version file in the output directory
-	versionFile, err := os.Create(outputDir + "/version")
+	// create or overwrite the version file in the output directory atomically
+	versionTmp, err := os.CreateTemp(outputDir, ".version-*")
 	if err != nil {
-		return fmt.Errorf("error creating version file: %w", err)
+		return fmt.Errorf("error creating temporary version file: %w", err)
 	}
-	defer versionFile.Close()
+	versionTmpPath := versionTmp.Name()
+	defer os.Remove(versionTmpPath)
 
-	if _, err := versionFile.WriteString(id); err != nil {
+	if _, err := versionTmp.WriteString(id); err != nil {
+		versionTmp.Close()
 		return fmt.Errorf("error writing to version file: %w", err)
+	}
+
+	if err := versionTmp.Chmod(0o644); err != nil {
+		versionTmp.Close()
+		return fmt.Errorf("error setting version file permissions: %w", err)
+	}
+
+	if err := versionTmp.Close(); err != nil {
+		return fmt.Errorf("error closing version file: %w", err)
+	}
+
+	if err := os.Rename(versionTmpPath, outputDir+"/version"); err != nil {
+		return fmt.Errorf("error replacing version file: %w", err)
 	}
 
 	fmt.Println("Version file created with ID", id)
