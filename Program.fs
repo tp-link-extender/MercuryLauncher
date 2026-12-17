@@ -282,7 +282,6 @@ let extractTar (source: Stream) (destination: string) =
 
 let untarClient basePath year v (archivePath: string) =
     let path = versionPath basePath year v
-    let tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
     let installParent = yearPath basePath year
     let stagingDir = Path.Combine(installParent, $".version-{v}-{Path.GetRandomFileName()}")
     let backupDir = Path.Combine(installParent, $".version-{v}-backup-{Path.GetRandomFileName()}")
@@ -293,9 +292,9 @@ let untarClient basePath year v (archivePath: string) =
                 Directory.Delete(directory, true)
         with _ -> ()
 
-    try
-        Directory.CreateDirectory tempDir |> ignore
+    let tempDir = (Directory.CreateTempSubdirectory("mercury-launcher-")).FullName
 
+    try
         printfn $"Extracting to temp dir: {tempDir}"
 
         // decompress straight from the archive file and only extract regular files and directories so symlink entries cannot redirect the copy that follows
