@@ -406,17 +406,16 @@ MimeType=x-scheme-handler/{launcherScheme};
 let checkThatItLaunchedCorrectly (p: Process) =
     if p.HasExited then Error ClientNotFound else Ok()
 
-// clear old versions of this client year only, leaving the other year's
-// installation (e.g. 2013 alongside 2016) untouched
+// clear old versions of this client year only, leaving the other year's installation (e.g. 2013 alongside 2016) untouched. only completed "version-*" installs are removed, so another launcher's in-progress ".version-*" staging or backup folders survive, and the folder this launcher is running from is kept since Windows cannot delete it.
 let clearOldVersions (p: string) year v () =
     let path = yearPath p year
+    let current = versionPath p year v
+    let running = Path.GetDirectoryName(Environment.ProcessPath: string)
 
     if Directory.Exists path then
         let failedVersions =
-            Directory.GetDirectories path
-            |> Array.filter (fun d ->
-                printfn "comparing %s to %s" d (versionPath p year v)
-                d <> versionPath p year v)
+            Directory.GetDirectories(path, "version-*")
+            |> Array.filter (fun d -> d <> current && d <> running)
             |> Array.map (fun d ->
                 try
                     Directory.Delete(d, true)
