@@ -400,6 +400,16 @@ let verifyLauncher (entry: LauncherEntry) (path: string) =
     with e ->
         Error(FailedToDownload("launcher", e))
 
+let writeTarFile (entry: TarEntry) (target: string) =
+    use output = File.Create target
+
+    if not (isNull entry.DataStream) then
+        entry.DataStream.CopyTo output
+
+    // Keep the archive's permissions, such as the execute bit on the Linux CEF helper. Windows has no Unix modes, and SetUnixFileMode throws there.
+    if not (OperatingSystem.IsWindows()) then
+        File.SetUnixFileMode(target, entry.Mode)
+
 let extractTar (source: Stream) (destination: string) =
     let root = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
     let rootPrefix = root + string Path.DirectorySeparatorChar
@@ -428,10 +438,7 @@ let extractTar (source: Stream) (destination: string) =
             if not (String.IsNullOrEmpty parent) then
                 Directory.CreateDirectory parent |> ignore
 
-            use output = File.Create target
-
-            if not (isNull entry.DataStream) then
-                entry.DataStream.CopyTo output
+            writeTarFile entry target
         | TarEntryType.Directory -> Directory.CreateDirectory target |> ignore
         | entryType -> raise (InvalidOperationException $"The tar entry '{entry.Name}' has unsupported type {entryType}.")
 
