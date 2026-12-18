@@ -510,19 +510,77 @@ let ensurePath fn (p, year, v) = Ok(File.Exists(fn p year v), p, year, v)
 
 let startProcess (exePath: string) (args: string array) = Process.Start(exePath, args)
 
-let startProcessUmu (exePath: string) (args: string array) =
-    // pass the arguments directly instead of building a shell command, so characters in the join URL (e.g. '?' or '&') are not interpreted by bash
-    let psi =
-        ProcessStartInfo(FileName = "umu-run", UseShellExecute = false)
-
-    psi.ArgumentList.Add exePath
-    args |> Array.iter psi.ArgumentList.Add
-
+let applyNvidiaEnvironment (psi: ProcessStartInfo) =
     if File.Exists "/proc/driver/nvidia/version" then
         psi.Environment["__NV_PRIME_RENDER_OFFLOAD"] <- "1"
         psi.Environment["__GLX_VENDOR_LIBRARY_NAME"] <- "nvidia"
 
+// MERCURY_LAUNCH_MODE selects how Linux starts a Windows executable: "umu" (the default) runs it through umu-run, and "proton" runs Proton's wine directly
+let launchMode () =
+    match Environment.GetEnvironmentVariable "MERCURY_LAUNCH_MODE" with
+    | null
+    | ""
+    | "umu" -> "umu"
+    | "proton" -> "proton"
+    | other -> failwith $"MERCURY_LAUNCH_MODE must be umu or proton, not {other}"
+
+// runs Proton's wine directly, with the same prefix and environment variables umu-run sets, and without the seccomp filter that umu-run's WINELOADERNOEXEC brings
+let startProcessProton (exePath: string) (args: string array) =
+    let proton =
+        match Environment.GetEnvironmentVariable "MERCURY_PROTON" with
+        | null
+        | "" -> failwith "MERCURY_PROTON must be set to a Proton install folder when MERCURY_LAUNCH_MODE is proton"
+        | path -> path
+
+    let wine = Path.Combine(proton, "files", "bin", "wine")
+
+    if not (File.Exists wine) then
+        failwith $"{wine} does not exist"
+
+    let prefix =
+        match Environment.GetEnvironmentVariable "MERCURY_WINEPREFIX" with
+        | null
+        | "" -> Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.UserProfile, "Games", "umu", "umu-default", "pfx")
+        | path -> path
+
+    let configure (psi: ProcessStartInfo) =
+        psi.Environment["WINEPREFIX"] <- prefix
+        psi.Environment["WINEFSYNC"] <- "1"
+        psi.Environment["WINE_LARGE_ADDRESS_AWARE"] <- "1"
+        applyNvidiaEnvironment psi
+
+    // a prefix that has never been run needs wineboot first, as umu-run does
+    if not (Directory.Exists(Path.Combine(prefix, "drive_c"))) then
+        let boot = ProcessStartInfo(FileName = wine, UseShellExecute = false)
+        boot.ArgumentList.Add "wineboot"
+        boot.ArgumentList.Add "-u"
+        configure boot
+
+        use bootProcess = Process.Start boot
+        bootProcess.WaitForExit()
+
+    let psi =
+        ProcessStartInfo(FileName = wine, UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName exePath)
+
+    psi.ArgumentList.Add exePath
+    args |> Array.iter psi.ArgumentList.Add
+    configure psi
+
     Process.Start psi
+
+let startProcessUmu (exePath: string) (args: string array) =
+    match launchMode () with
+    | "proton" -> startProcessProton exePath args
+    | _ ->
+        // pass the arguments directly instead of building a shell command, so characters in the join URL (e.g. '?' or '&') are not interpreted by bash
+        let psi =
+            ProcessStartInfo(FileName = "umu-run", UseShellExecute = false)
+
+        psi.ArgumentList.Add exePath
+        args |> Array.iter psi.ArgumentList.Add
+        applyNvidiaEnvironment psi
+
+        Process.Start psi
 
 
 
