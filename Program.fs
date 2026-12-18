@@ -524,13 +524,32 @@ let launchMode () =
     | "umu" -> "umu"
     | other -> failwith $"MERCURY_LAUNCH_MODE must be umu or proton, not {other}"
 
+// the newest Proton install in Steam's compatibilitytools.d folders (the same places umu and Steam use), found by its wine binary
+let findProton () =
+    let home = Environment.GetFolderPath Environment.SpecialFolder.UserProfile
+
+    [ Path.Combine(appData (), "Steam", "compatibilitytools.d")
+      Path.Combine(home, ".steam", "root", "compatibilitytools.d")
+      Path.Combine(home, ".steam", "steam", "compatibilitytools.d") ]
+    |> List.filter Directory.Exists
+    |> List.collect (fun dir -> Directory.GetDirectories dir |> List.ofArray)
+    |> List.filter (fun folder -> File.Exists(Path.Combine(folder, "files", "bin", "wine")))
+    |> List.sortByDescending Directory.GetLastWriteTimeUtc
+    |> List.tryHead
+
+// MERCURY_PROTON picks the Proton install folder; when it is not set, the newest Proton install found is used
+let protonFolder () =
+    match Environment.GetEnvironmentVariable "MERCURY_PROTON" with
+    | null
+    | "" ->
+        match findProton () with
+        | Some folder -> folder
+        | None -> failwith "no Proton install found in Steam's compatibilitytools.d folders; set MERCURY_PROTON to a Proton install folder"
+    | path -> path
+
 // runs Proton's wine directly, with the same prefix and environment variables umu-run sets, and without the seccomp filter that umu-run's WINELOADERNOEXEC brings
 let startProcessProton (exePath: string) (args: string array) =
-    let proton =
-        match Environment.GetEnvironmentVariable "MERCURY_PROTON" with
-        | null
-        | "" -> failwith "MERCURY_PROTON must be set to a Proton install folder when MERCURY_LAUNCH_MODE is proton"
-        | path -> path
+    let proton = protonFolder ()
 
     let wine = Path.Combine(proton, "files", "bin", "wine")
 
