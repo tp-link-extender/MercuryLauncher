@@ -56,6 +56,12 @@ let versionString =
     | Client2013 -> "2013"
     | Client2016 -> "2016"
 
+let launcherPlatform () =
+    if Environment.OSVersion.Platform = PlatformID.Win32NT then
+        "win-x64"
+    else
+        "linux-x64"
+
 let (>>=) f x = bind x f
 
 let log i =
@@ -76,10 +82,8 @@ let joinUrl (ticket: string) year =
     | Client2013 -> $"https://{domain}/game/join?ticket=%s{ticket}"
     | Client2016 -> $"https://{domain}/game/join/2016?ticket=%s{ticket}"
 
-let setupUrlFor =
-    function
-    | Client2013 -> $"{setupUrl}/2013"
-    | Client2016 -> $"{setupUrl}/2016"
+let setupUrlFor year =
+    $"{setupUrl}/{versionString year}/{launcherPlatform ()}"
 
 let launcherScheme = $"{name.ToLowerInvariant()}-launcher"
 let authTicket = "test" // LRORL
@@ -271,12 +275,6 @@ let verifyManifestSignature (payload: byte array) (signature: byte array) =
         ecdsa.VerifyData(payload, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
     with _ -> false
 
-let launcherPlatform () =
-    if Environment.OSVersion.Platform = PlatformID.Win32NT then
-        "win-x64"
-    else
-        "linux-x64"
-
 let parseManifestPayload (payload: byte array) year : Result<SetupManifest, ErrorType> =
     try
         use document = JsonDocument.Parse payload
@@ -292,22 +290,24 @@ let parseManifestPayload (payload: byte array) year : Result<SetupManifest, Erro
                     tryGetProperty "years" root
                     >>= fun years ->
                         tryGetProperty (versionString year) years
-                        >>= fun entry ->
-                            tryGetProperty "version" entry
-                            >>= getString "version"
-                            >>= fun version ->
-                                validateVersion version
+                        >>= fun platforms ->
+                            tryGetProperty (launcherPlatform ()) platforms
+                            >>= fun entry ->
+                                tryGetProperty "version" entry
+                                >>= getString "version"
                                 >>= fun version ->
-                                    tryGetProperty "size" entry
-                                    >>= getPositiveSize "size"
-                                    >>= fun size ->
-                                        tryGetProperty "hash" entry
-                                        >>= getString "hash"
-                                        >>= fun hash ->
-                                            if isValidSha3Hash hash then
-                                                Ok { Version = version; Size = size; Hash = hash }
-                                            else
-                                                Error(ManifestInvalid "The manifest hash must be 64 lowercase hexadecimal characters.")
+                                    validateVersion version
+                                    >>= fun version ->
+                                        tryGetProperty "size" entry
+                                        >>= getPositiveSize "size"
+                                        >>= fun size ->
+                                            tryGetProperty "hash" entry
+                                            >>= getString "hash"
+                                            >>= fun hash ->
+                                                if isValidSha3Hash hash then
+                                                    Ok { Version = version; Size = size; Hash = hash }
+                                                else
+                                                    Error(ManifestInvalid "The manifest hash must be 64 lowercase hexadecimal characters.")
 
         client
         >>= fun client ->
