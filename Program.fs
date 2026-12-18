@@ -515,13 +515,13 @@ let applyNvidiaEnvironment (psi: ProcessStartInfo) =
         psi.Environment["__NV_PRIME_RENDER_OFFLOAD"] <- "1"
         psi.Environment["__GLX_VENDOR_LIBRARY_NAME"] <- "nvidia"
 
-// MERCURY_LAUNCH_MODE selects how Linux starts a Windows executable: "umu" (the default) runs it through umu-run, and "proton" runs Proton's wine directly
+// MERCURY_LAUNCH_MODE selects how Linux starts a Windows executable: "proton" (the default) runs Proton's wine directly, and "umu" runs it through umu-run
 let launchMode () =
     match Environment.GetEnvironmentVariable "MERCURY_LAUNCH_MODE" with
     | null
     | ""
-    | "umu" -> "umu"
     | "proton" -> "proton"
+    | "umu" -> "umu"
     | other -> failwith $"MERCURY_LAUNCH_MODE must be umu or proton, not {other}"
 
 // runs Proton's wine directly, with the same prefix and environment variables umu-run sets, and without the seccomp filter that umu-run's WINELOADERNOEXEC brings
