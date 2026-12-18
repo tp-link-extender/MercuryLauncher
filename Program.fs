@@ -540,7 +540,7 @@ let startProcessProton (exePath: string) (args: string array) =
     let prefix =
         match Environment.GetEnvironmentVariable "MERCURY_WINEPREFIX" with
         | null
-        | "" -> Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.UserProfile, "Games", "umu", "umu-default", "pfx")
+        | "" -> Path.Combine(appData (), name, "prefix")
         | path -> path
 
     let configure (psi: ProcessStartInfo) =
@@ -549,8 +549,37 @@ let startProcessProton (exePath: string) (args: string array) =
         psi.Environment["WINE_LARGE_ADDRESS_AWARE"] <- "1"
         applyNvidiaEnvironment psi
 
-    // a prefix that has never been run needs wineboot first, as umu-run does
-    if not (Directory.Exists(Path.Combine(prefix, "drive_c"))) then
+    // a prefix needs filling and booting when it has never been run, or when its first boot was cut short; Studio is 32-bit, so syswow64 must be complete too
+    let complete =
+        File.Exists(Path.Combine(prefix, "drive_c", "windows", "system32", "kernel32.dll"))
+        && File.Exists(Path.Combine(prefix, "drive_c", "windows", "syswow64", "user32.dll"))
+
+    if not complete then
+        // as Proton does on first run, copy Proton's default prefix in first. Most of drive_c is links into Proton's own lib folder, which would dangle in the new prefix, so drive_c is copied with the links followed. The top level keeps its links, since the drive letters (dosdevices) point at ../drive_c. cp -n never overwrites what is already there.
+        let defaultPrefix = Path.Combine(proton, "files", "share", "default_pfx")
+
+        if Directory.Exists defaultPrefix then
+            let copyTree (source: string) (destination: string) (followLinks: bool) =
+                Directory.CreateDirectory destination |> ignore
+                let copy = ProcessStartInfo(FileName = "cp", UseShellExecute = false)
+                copy.ArgumentList.Add "-a"
+
+                if followLinks then
+                    copy.ArgumentList.Add "-L"
+
+                copy.ArgumentList.Add "-n"
+                copy.ArgumentList.Add(Path.Combine(source, "."))
+                copy.ArgumentList.Add destination
+
+                use copyProcess = Process.Start copy
+                copyProcess.WaitForExit()
+
+                if copyProcess.ExitCode <> 0 then
+                    failwith $"copying {source} into {destination} failed with exit code {copyProcess.ExitCode}"
+
+            copyTree (Path.Combine(defaultPrefix, "drive_c")) (Path.Combine(prefix, "drive_c")) true
+            copyTree defaultPrefix prefix false
+
         let boot = ProcessStartInfo(FileName = wine, UseShellExecute = false)
         boot.ArgumentList.Add "wineboot"
         boot.ArgumentList.Add "-u"
