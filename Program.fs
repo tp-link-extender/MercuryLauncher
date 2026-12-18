@@ -924,8 +924,7 @@ let parseLauncherArgument (mainArg: string) =
         | Some year when not (isValidTicket ticket) -> Error "The ticket must be 20 lowercase letters or digits."
         | Some year -> Ok(ticket, year)
 
-[<EntryPoint; STAThread>]
-let main args =
+let launcherMain args =
     printfn "Starting application"
 
     // Without a URL argument this is a plain install run and there is no ticket.
@@ -942,3 +941,60 @@ let main args =
 
     // start app as a thread
     startApp (init ticket version)
+
+// the install folder the launcher puts each year's clients in
+let installBase () = Path.Combine(appData (), name)
+
+// the most recently written installed version folder for a year, or None when that year has no install
+let installedVersionFolder year =
+    let path = yearPath (installBase ()) year
+
+    if Directory.Exists path then
+        Directory.GetDirectories(path, "version-*")
+        |> Array.sortByDescending Directory.GetLastWriteTimeUtc
+        |> Array.tryHead
+    else
+        None
+
+// starts an installed executable (the Studio or the client) directly, without the launcher window, and returns the exit code for the command
+let runInstalled (exeName: string) year (args: string array) =
+    match installedVersionFolder year with
+    | None ->
+        eprintfn $"{name} {versionString year} is not installed. Run the launcher once to install it."
+        1
+    | Some folder ->
+        let exe = Path.Combine(folder, $"{name}{exeName}")
+
+        if not (File.Exists exe) then
+            eprintfn $"{exe} is missing. Run the launcher once to reinstall {name} {versionString year}."
+            1
+        else
+            try
+                if Environment.OSVersion.Platform = PlatformID.Win32NT then
+                    startProcess exe args |> ignore
+                else
+                    startProcessUmu exe args |> ignore
+
+                0
+            with e ->
+                eprintfn $"Failed to start {exe}: {e.Message}"
+                1
+
+// an optional 2013 or 2016 year comes first, defaulting to 2013; everything after it is passed to the program
+let commandYear (args: string array) =
+    match args |> Array.tryHead with
+    | Some "2013" -> Client2013, Array.tail args
+    | Some "2016" -> Client2016, Array.tail args
+    | _ -> Client2013, args
+
+// `mercurylauncher studio [2013|2016] [args]` and `mercurylauncher client [2013|2016] [args]` start an installed Studio or client
+[<EntryPoint; STAThread>]
+let main args =
+    match args |> Array.tryHead with
+    | Some "studio" ->
+        let year, rest = commandYear (Array.tail args)
+        exit (runInstalled "StudioBeta.exe" year rest)
+    | Some "client" ->
+        let year, rest = commandYear (Array.tail args)
+        exit (runInstalled "PlayerBeta.exe" year rest)
+    | _ -> launcherMain args
