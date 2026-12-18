@@ -42,6 +42,9 @@ var launchers = map[string]string{
 	name + "Launcher_linux-x64": "./launchers/" + name + "Launcher",
 }
 
+// client archives are built per platform, so each platform downloads only its own runtime files; the base staging directory is shared and the platform staging directory (staging/<year>-<platform>) is overlaid on it
+var platforms = []string{"win-x64", "linux-x64"}
+
 var encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
 
 type ManifestEntry struct {
@@ -57,7 +60,7 @@ type LauncherEntry struct {
 
 type ManifestPayload struct {
 	Algorithm string `json:"algorithm"`
-	Years map[string]ManifestEntry `json:"years"`
+	Years map[string]map[string]ManifestEntry `json:"years"`
 	Launchers map[string]LauncherEntry `json:"launchers"`
 }
 
@@ -94,7 +97,7 @@ func loadSigningKey(path string) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-func buildManifest(years map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) ([]byte, error) {
+func buildManifest(years map[string]map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) ([]byte, error) {
 	payload := ManifestPayload{
 		Algorithm: algorithm,
 		Years: years,
@@ -126,7 +129,7 @@ func buildManifest(years map[string]ManifestEntry, launchers map[string]Launcher
 	return append(data, '\n'), nil
 }
 
-func writeManifest(outputDir string, years map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) error {
+func writeManifest(outputDir string, years map[string]map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) error {
 	data, err := buildManifest(years, launchers, key)
 	if err != nil {
 		return err
@@ -158,6 +161,103 @@ func writeManifest(outputDir string, years map[string]ManifestEntry, launchers m
 	}
 
 	return nil
+}
+
+// copyTree copies src into dst, preserving file modes and following symlinks so the merged tree holds regular files and directories only (the launcher rejects symlink entries when extracting). Files already present in dst are replaced.
+func copyTree(dst, src string) error {
+	info, err := os.Stat(src)
+	if err != nil {
+		return err
+	}
+
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", src)
+	}
+
+	if err = os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+		return err
+	}
+
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		sourcePath := filepath.Join(src, entry.Name())
+		targetPath := filepath.Join(dst, entry.Name())
+
+		targetInfo, err := os.Stat(sourcePath)
+		if err != nil {
+			return err
+		}
+
+		if targetInfo.IsDir() {
+			if err = copyTree(targetPath, sourcePath); err != nil {
+				return err
+			}
+
+			continue
+		}
+
+		if !targetInfo.Mode().IsRegular() {
+			return fmt.Errorf("unsupported file type at %s", sourcePath)
+		}
+
+		in, err := os.Open(sourcePath)
+		if err != nil {
+			return err
+		}
+
+		out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, targetInfo.Mode().Perm())
+		if err != nil {
+			in.Close()
+			return err
+		}
+
+		_, copyErr := io.Copy(out, in)
+		closeErr := out.Close()
+		in.Close()
+
+		if copyErr != nil {
+			return copyErr
+		}
+
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+
+	return nil
+}
+
+// assembleStaging merges the shared base staging directory with the platform overlay directory into a temporary directory, so each platform archive holds the base client plus only its own runtime files. Overlay files replace base files with the same path.
+func assembleStaging(stagingDir, overlayDir string) (string, error) {
+	overlayFiles, err := os.ReadDir(overlayDir)
+	if err != nil {
+		return "", fmt.Errorf("reading platform staging directory %s: %w", overlayDir, err)
+	}
+
+	if len(overlayFiles) == 0 {
+		return "", fmt.Errorf("staging directory %s is empty. Please place the platform files in it", overlayDir)
+	}
+
+	merged, err := os.MkdirTemp("", "mercury-staging-*")
+	if err != nil {
+		return "", err
+	}
+
+	if err = copyTree(merged, stagingDir); err != nil {
+		os.RemoveAll(merged)
+		return "", fmt.Errorf("copying staging directory %s: %w", stagingDir, err)
+	}
+
+	if err = copyTree(merged, overlayDir); err != nil {
+		os.RemoveAll(merged)
+		return "", fmt.Errorf("copying platform staging directory %s: %w", overlayDir, err)
+	}
+
+	return merged, nil
 }
 
 func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) {
@@ -199,8 +299,8 @@ func writeStagingDir(hash string, o *bytes.Buffer, output string) (err error) {
 	return
 }
 
-// compress a single year's staging directory and write it to that year's output directory, e.g. staging/2013 -> setup/2013/{hash}
-func deployYear(stagingDir, outputDir string) (ManifestEntry, error) {
+// compress a single year's merged staging directory and write it to that platform's output directory, e.g. staging/2013 + staging/2013-win-x64 -> setup/2013/win-x64/{hash}
+func deployYear(stagingDir, overlayDir, outputDir string) (ManifestEntry, error) {
 	stagingFiles, err := os.ReadDir(stagingDir)
 	if err != nil {
 		return ManifestEntry{}, fmt.Errorf("error reading staging directory %s: %w", stagingDir, err)
@@ -211,17 +311,24 @@ func deployYear(stagingDir, outputDir string) (ManifestEntry, error) {
 
 	// create output directory if it doesn't exist
 	if _, err := os.Stat(outputDir); os.IsNotExist(err) {
-		if err = os.Mkdir(outputDir, 0o755); err != nil {
+		if err = os.MkdirAll(outputDir, 0o755); err != nil {
 			return ManifestEntry{}, fmt.Errorf("error creating output directory: %w", err)
 		}
 	}
 
-	fmt.Printf("Deploying %s -> %s\n", stagingDir, outputDir)
+	merged, err := assembleStaging(stagingDir, overlayDir)
+	if err != nil {
+		return ManifestEntry{}, fmt.Errorf("error assembling staging directory: %w", err)
+	}
+
+	defer os.RemoveAll(merged)
+
+	fmt.Printf("Deploying %s + %s -> %s\n", stagingDir, overlayDir, outputDir)
 
 	start := time.Now()
 
 	o := &bytes.Buffer{}
-	id, err := compressStagingDir(o, stagingDir)
+	id, err := compressStagingDir(o, merged)
 	if err != nil {
 		return ManifestEntry{}, fmt.Errorf("error compressing staging directory: %w", err)
 	}
@@ -349,20 +456,24 @@ func main() {
 		fmt.Printf("Launcher %s copied to output directory.\n", launcherName)
 	}
 
-	// each year gets its own staging directory and output directory, so the Launcher can fetch per-year clients from setup.<domain>/<year>/...
+	// each year and platform gets its own merged staging directory and output directory, so the Launcher can fetch per-platform clients from setup.<domain>/<year>/<platform>/...
 	failed := false
-	years := map[string]ManifestEntry{}
+	years := map[string]map[string]ManifestEntry{}
 
 	for _, year := range []string{"2013", "2016"} {
-		entry, err := deployYear(fmt.Sprintf(stagingD, year), output+"/"+year)
-		if err != nil {
-			fmt.Printf("Error deploying %s: %v\n", year, err)
-			fmt.Println("Skipping to next year...")
-			failed = true
-			continue
-		}
+		years[year] = map[string]ManifestEntry{}
 
-		years[year] = entry
+		for _, platform := range platforms {
+			entry, err := deployYear(fmt.Sprintf(stagingD, year), fmt.Sprintf(stagingD, year+"-"+platform), output+"/"+year+"/"+platform)
+			if err != nil {
+				fmt.Printf("Error deploying %s for %s: %v\n", year, platform, err)
+				fmt.Println("Skipping to next platform...")
+				failed = true
+				continue
+			}
+
+			years[year][platform] = entry
+		}
 	}
 
 	if failed {

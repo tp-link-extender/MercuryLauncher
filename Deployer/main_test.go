@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +31,7 @@ func generateTestKey(t *testing.T) *ecdsa.PrivateKey {
 	return key
 }
 
-func goTestManifest(t *testing.T, key *ecdsa.PrivateKey, years map[string]ManifestEntry, launchers map[string]LauncherEntry) (Manifest, ManifestPayload) {
+func goTestManifest(t *testing.T, key *ecdsa.PrivateKey, years map[string]map[string]ManifestEntry, launchers map[string]LauncherEntry) (Manifest, ManifestPayload) {
 	t.Helper()
 
 	data, err := buildManifest(years, launchers, key)
@@ -106,14 +109,20 @@ func TestLoadSigningKey(t *testing.T) {
 func TestBuildManifestSignsPayload(t *testing.T) {
 	key := generateTestKey(t)
 
-	years := map[string]ManifestEntry{
-		"2013": {Version: "version-2013", Size: 123, Hash: strings.Repeat("a", 64)},
-		"2016": {Version: "version-2016", Size: 456, Hash: strings.Repeat("b", 64)},
+	years := map[string]map[string]ManifestEntry{
+		"2013": {
+			"win-x64": {Version: "version-2013-win", Size: 123, Hash: strings.Repeat("a", 64)},
+			"linux-x64": {Version: "version-2013-linux", Size: 124, Hash: strings.Repeat("b", 64)},
+		},
+		"2016": {
+			"win-x64": {Version: "version-2016-win", Size: 456, Hash: strings.Repeat("c", 64)},
+			"linux-x64": {Version: "version-2016-linux", Size: 457, Hash: strings.Repeat("d", 64)},
+		},
 	}
 
 	launchers := map[string]LauncherEntry{
-		"win-x64": {Size: 789, Hash: strings.Repeat("c", 64)},
-		"linux-x64": {Size: 101, Hash: strings.Repeat("d", 64)},
+		"win-x64": {Size: 789, Hash: strings.Repeat("e", 64)},
+		"linux-x64": {Size: 101, Hash: strings.Repeat("f", 64)},
 	}
 
 	_, payload := goTestManifest(t, key, years, launchers)
@@ -126,9 +135,15 @@ func TestBuildManifestSignsPayload(t *testing.T) {
 		t.Fatalf("years = %d, want 2", len(payload.Years))
 	}
 
-	for year, want := range years {
-		if got := payload.Years[year]; got != want {
-			t.Errorf("year %s = %+v, want %+v", year, got, want)
+	for year, platforms := range years {
+		if len(payload.Years[year]) != len(platforms) {
+			t.Fatalf("year %s has %d platforms, want %d", year, len(payload.Years[year]), len(platforms))
+		}
+
+		for platform, want := range platforms {
+			if got := payload.Years[year][platform]; got != want {
+				t.Errorf("year %s platform %s = %+v, want %+v", year, platform, got, want)
+			}
 		}
 	}
 
@@ -140,6 +155,23 @@ func TestBuildManifestSignsPayload(t *testing.T) {
 		if got := payload.Launchers[platform]; got != want {
 			t.Errorf("launcher %s = %+v, want %+v", platform, got, want)
 		}
+	}
+}
+
+func TestDeployYearMissingOverlay(t *testing.T) {
+	root := t.TempDir()
+
+	stagingDir := filepath.Join(root, "staging", "2013")
+	if err := os.MkdirAll(stagingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(stagingDir, "file.txt"), []byte("hello setup"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := deployYear(stagingDir, filepath.Join(root, "staging", "2013-win-x64"), filepath.Join(root, "setup", "2013", "win-x64")); err == nil {
+		t.Error("a missing platform staging directory was accepted")
 	}
 }
 
@@ -156,13 +188,26 @@ func TestDeployYearHashesAndManifestWritesAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	overlayDir := filepath.Join(root, "staging", "2013-win-x64")
+	if err := os.MkdirAll(overlayDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(overlayDir, "file.txt"), []byte("overlay wins"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(overlayDir, "platform.txt"), []byte("platform file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	manifestDir := filepath.Join(root, "setup")
 	if err := os.MkdirAll(manifestDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	outputDir := filepath.Join(manifestDir, "2013")
-	entry, err := deployYear(stagingDir, outputDir)
+	outputDir := filepath.Join(manifestDir, "2013", "win-x64")
+	entry, err := deployYear(stagingDir, overlayDir, outputDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +231,46 @@ func TestDeployYearHashesAndManifestWritesAtomically(t *testing.T) {
 		t.Errorf("entry hash = %q, want %q", entry.Hash, hex.EncodeToString(sum[:]))
 	}
 
+	gz, err := gzip.NewReader(strings.NewReader(string(archive)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	contents := map[string]string{}
+	reader := tar.NewReader(gz)
+
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		contents[header.Name] = string(data)
+	}
+
+	gz.Close()
+
+	if contents["file.txt"] != "overlay wins" {
+		t.Errorf("archive file.txt = %q, want the overlay version", contents["file.txt"])
+	}
+
+	if contents["platform.txt"] != "platform file" {
+		t.Errorf("archive platform.txt = %q, want %q", contents["platform.txt"], "platform file")
+	}
+
 	versionFile, err := os.ReadFile(filepath.Join(outputDir, "version"))
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +280,7 @@ func TestDeployYearHashesAndManifestWritesAtomically(t *testing.T) {
 		t.Errorf("version file = %q, want %q", versionFile, entry.Version)
 	}
 
-	years := map[string]ManifestEntry{"2013": entry}
+	years := map[string]map[string]ManifestEntry{"2013": {"win-x64": entry}}
 	launchers := map[string]LauncherEntry{"win-x64": {Size: 42, Hash: strings.Repeat("e", 64)}}
 	if err := writeManifest(manifestDir, years, launchers, key); err != nil {
 		t.Fatal(err)
