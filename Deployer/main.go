@@ -29,74 +29,49 @@ import (
 	"time"
 )
 
-const (
-	output = "./setup"
-	name = "Mercury"
-	staging = "./staging"
-	stagingD = staging + "/%s"
-	defaultSigningKey = "signing-key.pem"
-	algorithm = "sha3-256"
+type (
+	LauncherEntry struct {
+		Size int64 `json:"size"`
+		Hash string `json:"hash"`
+	}
+
+	Manifest struct {
+		Payload string `json:"payload"`
+		Signature string `json:"signature"`
+	}
+
+	ManifestEntry struct {
+		Version string `json:"version"`
+		Size int64 `json:"size"`
+		Hash string `json:"hash"`
+	}
+
+	ManifestPayload struct {
+		Algorithm string `json:"algorithm"`
+		Years map[string]map[string]ManifestEntry `json:"years"`
+		Launchers map[string]LauncherEntry `json:"launchers"`
+	}
 )
 
-var launchers = map[string]string{
-	name + "Launcher_win-x64.exe": "./launchers/" + name + "Launcher.exe",
-	name + "Launcher_linux-x64": "./launchers/" + name + "Launcher",
-}
+const (
+	algorithm = "sha3-256"
+	defaultSigningKey = "signing-key.pem"
+	name = "Mercury"
+	output = "./setup"
+	staging = "./staging"
+	stagingD = staging + "/%s"
+)
 
-// client archives are built per platform, so each platform downloads only its own runtime files; the base staging directory is shared and the platform staging directory (staging/<year>-<platform>) is overlaid on it
-var platforms = []string{"win-x64", "linux-x64"}
-
-var encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
-
-type ManifestEntry struct {
-	Version string `json:"version"`
-	Size int64 `json:"size"`
-	Hash string `json:"hash"`
-}
-
-type LauncherEntry struct {
-	Size int64 `json:"size"`
-	Hash string `json:"hash"`
-}
-
-type ManifestPayload struct {
-	Algorithm string `json:"algorithm"`
-	Years map[string]map[string]ManifestEntry `json:"years"`
-	Launchers map[string]LauncherEntry `json:"launchers"`
-}
-
-type Manifest struct {
-	Payload string `json:"payload"`
-	Signature string `json:"signature"`
-}
-
-func loadSigningKey(path string) (*ecdsa.PrivateKey, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read signing key %s: %w", path, err)
+var (
+	launchers = map[string]string{
+		name + "Launcher_win-x64.exe": "./launchers/" + name + "Launcher.exe",
+		name + "Launcher_linux-x64": "./launchers/" + name + "Launcher",
 	}
 
-	block, _ := pem.Decode(data)
-	if block == nil {
-		return nil, fmt.Errorf("signing key %s is not PEM encoded", path)
-	}
-
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("parse signing key %s: %w", path, err)
-	}
-
-	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("signing key %s is not an ECDSA private key", path)
-	}
-
-	if key.Curve != elliptic.P256() {
-		return nil, errors.New("signing key must use the P-256 curve")
-	}
-
-	return key, nil
-}
+	// client archives are built per platform, so each platform downloads only its own runtime files; the base staging directory is shared and the platform staging directory (staging/<year>-<platform>) is overlaid on it
+	platforms = []string{"win-x64", "linux-x64"}
+	encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
+)
 
 func buildManifest(years map[string]map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) ([]byte, error) {
 	payload := ManifestPayload{
@@ -130,38 +105,57 @@ func buildManifest(years map[string]map[string]ManifestEntry, launchers map[stri
 	return append(data, '\n'), nil
 }
 
-func writeManifest(outputDir string, years map[string]map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) error {
-	data, err := buildManifest(years, launchers, key)
+// remove old client archives, leaving the version file and any unrelated files in place
+func clearVersionArchives(dir string) error {
+	files, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+
 	if err != nil {
 		return err
 	}
 
-	temp, err := os.CreateTemp(outputDir, ".manifest-*")
-	if err != nil {
-		return fmt.Errorf("create temporary manifest file: %w", err)
-	}
-	tempPath := temp.Name()
-	defer os.Remove(tempPath)
+	for _, file := range files {
+		name := file.Name()
+		if !file.Type().IsRegular() || len(name) != encoding.EncodedLen(8) {
+			continue
+		}
 
-	if _, err := temp.Write(data); err != nil {
-		temp.Close()
-		return fmt.Errorf("write manifest file: %w", err)
-	}
+		id, err := encoding.DecodeString(name)
+		if err != nil || encoding.EncodeToString(id) != name {
+			continue
+		}
 
-	if err := temp.Chmod(0o644); err != nil {
-		temp.Close()
-		return fmt.Errorf("set manifest file permissions: %w", err)
-	}
-
-	if err := temp.Close(); err != nil {
-		return fmt.Errorf("close manifest file: %w", err)
-	}
-
-	if err := os.Rename(tempPath, filepath.Join(outputDir, "manifest.json")); err != nil {
-		return fmt.Errorf("replace manifest file: %w", err)
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			return err
+		}
 	}
 
 	return nil
+}
+
+func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) {
+	gz, _ := gzip.NewWriterLevel(o, gzip.BestCompression)
+	w := tar.NewWriter(gz)
+
+	if err = w.AddFS(os.DirFS(staging)); err != nil {
+		return
+	}
+
+	// close the writers before hashing so the buffer holds the complete archive and each year's content hashes uniquely
+	if err = w.Close(); err != nil {
+		return
+	}
+
+	if err = gz.Close(); err != nil {
+		return
+	}
+
+	hash := sha3.SumSHAKE256(o.Bytes(), 8)
+	enchash := encoding.EncodeToString(hash[:])
+
+	return enchash, nil
 }
 
 // copyTree copies src into dst, preserving file modes and following symlinks so the merged tree holds regular files and directories only (the launcher rejects symlink entries when extracting). Files already present in dst are replaced.
@@ -218,6 +212,7 @@ func copyTree(dst, src string) error {
 
 		_, copyErr := io.Copy(out, in)
 		closeErr := out.Close()
+
 		in.Close()
 
 		if copyErr != nil {
@@ -261,28 +256,89 @@ func assembleStaging(stagingDir, overlayDir string) (string, error) {
 	return merged, nil
 }
 
-func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) {
-	gz, _ := gzip.NewWriterLevel(o, gzip.BestCompression)
-
-	w := tar.NewWriter(gz)
-
-	if err = w.AddFS(os.DirFS(staging)); err != nil {
-		return
+func loadSigningKey(path string) (*ecdsa.PrivateKey, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read signing key %s: %w", path, err)
 	}
 
-	// close the writers before hashing so the buffer holds the complete archive and each year's content hashes uniquely
-	if err = w.Close(); err != nil {
-		return
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, fmt.Errorf("signing key %s is not PEM encoded", path)
 	}
 
-	if err = gz.Close(); err != nil {
-		return
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse signing key %s: %w", path, err)
 	}
 
-	hash := sha3.SumSHAKE256(o.Bytes(), 8)
-	enchash := encoding.EncodeToString(hash[:])
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("signing key %s is not an ECDSA private key", path)
+	}
 
-	return enchash, nil
+	if key.Curve != elliptic.P256() {
+		return nil, errors.New("signing key must use the P-256 curve")
+	}
+
+	return key, nil
+}
+
+func readReleasePath(input io.Reader) (string, error) {
+	line, err := bufio.NewReader(input).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+
+	return strings.Trim(strings.TrimSpace(line), `"`), nil
+}
+
+func resolveSigningKeyPath(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+
+	if env := os.Getenv("MERCURY_SIGNING_KEY"); env != "" {
+		return env
+	}
+
+	return defaultSigningKey
+}
+
+func writeManifest(outputDir string, years map[string]map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) error {
+	data, err := buildManifest(years, launchers, key)
+	if err != nil {
+		return err
+	}
+
+	temp, err := os.CreateTemp(outputDir, ".manifest-*")
+	if err != nil {
+		return fmt.Errorf("create temporary manifest file: %w", err)
+	}
+
+	tempPath := temp.Name()
+
+	defer os.Remove(tempPath)
+
+	if _, err := temp.Write(data); err != nil {
+		temp.Close()
+		return fmt.Errorf("write manifest file: %w", err)
+	}
+
+	if err := temp.Chmod(0o644); err != nil {
+		temp.Close()
+		return fmt.Errorf("set manifest file permissions: %w", err)
+	}
+
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close manifest file: %w", err)
+	}
+
+	if err := os.Rename(tempPath, filepath.Join(outputDir, "manifest.json")); err != nil {
+		return fmt.Errorf("replace manifest file: %w", err)
+	}
+
+	return nil
 }
 
 func writeStagingDir(hash string, o *bytes.Buffer, output string) (err error) {
@@ -291,6 +347,7 @@ func writeStagingDir(hash string, o *bytes.Buffer, output string) (err error) {
 	if err != nil {
 		return fmt.Errorf("error creating output file: %w", err)
 	}
+
 	defer outputFile.Close()
 
 	if _, err = io.Copy(outputFile, o); err != nil {
@@ -300,50 +357,17 @@ func writeStagingDir(hash string, o *bytes.Buffer, output string) (err error) {
 	return
 }
 
-// compress a single year's merged staging directory and write it to that platform's output directory, e.g. staging/2013 + staging/2013-win-x64 -> setup/2013/win-x64/{hash}
-func deployYear(stagingDir, overlayDir, outputDir string) (ManifestEntry, error) {
-	stagingFiles, err := os.ReadDir(stagingDir)
-	if err != nil {
-		return ManifestEntry{}, fmt.Errorf("error reading staging directory %s: %w", stagingDir, err)
-	}
-	if len(stagingFiles) == 0 {
-		return ManifestEntry{}, fmt.Errorf("staging directory %s is empty. Please place your files in it", stagingDir)
-	}
-
-	merged, err := assembleStaging(stagingDir, overlayDir)
-	if err != nil {
-		return ManifestEntry{}, fmt.Errorf("error assembling staging directory: %w", err)
-	}
-
-	defer os.RemoveAll(merged)
-
-	fmt.Printf("Deploying %s + %s -> %s\n", stagingDir, overlayDir, outputDir)
-
-	start := time.Now()
-
-	o := &bytes.Buffer{}
-	id, err := compressStagingDir(o, merged)
-	if err != nil {
-		return ManifestEntry{}, fmt.Errorf("error compressing staging directory: %w", err)
-	}
-
-	fmt.Printf("Staging directory compressed in %s\n", time.Since(start))
-
-	return publishArchive(outputDir, id, o.Bytes())
-}
-
 func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error) {
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return ManifestEntry{}, err
 	}
-	sum := sha3.Sum256(archive)
 
+	sum := sha3.Sum256(archive)
 	entry := ManifestEntry{
 		Version: id,
 		Size: int64(len(archive)),
 		Hash: hex.EncodeToString(sum[:]),
 	}
-
 	start := time.Now()
 
 	if err := writeStagingDir(id, bytes.NewBuffer(archive), outputDir); err != nil {
@@ -357,7 +381,9 @@ func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error)
 	if err != nil {
 		return ManifestEntry{}, fmt.Errorf("error creating temporary version file: %w", err)
 	}
+
 	versionTmpPath := versionTmp.Name()
+
 	defer os.Remove(versionTmpPath)
 
 	if _, err := versionTmp.WriteString(id); err != nil {
@@ -383,86 +409,86 @@ func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error)
 	return entry, nil
 }
 
-func resolveSigningKeyPath(flagValue string) string {
-	if flagValue != "" {
-		return flagValue
-	}
-
-	if env := os.Getenv("MERCURY_SIGNING_KEY"); env != "" {
-		return env
-	}
-
-	return defaultSigningKey
-}
-
-func readReleasePath(input io.Reader) (string, error) {
-	line, err := bufio.NewReader(input).ReadString('\n')
-	if err != nil && err != io.EOF {
-		return "", err
-	}
-	return strings.Trim(strings.TrimSpace(line), `"`), nil
-}
-
-// remove old client archives, leaving the version file and any unrelated files in place
-func clearVersionArchives(dir string) error {
-	files, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, file := range files {
-		name := file.Name()
-		if !file.Type().IsRegular() || len(name) != encoding.EncodedLen(8) {
-			continue
-		}
-		id, err := encoding.DecodeString(name)
-		if err != nil || encoding.EncodeToString(id) != name {
-			continue
-		}
-		if err := os.Remove(filepath.Join(dir, name)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // the release directory already includes the runtime files, so Windows and Proton can use the same archive
 func deployLocal(release, root string) error {
 	for _, name := range []string{"MercuryPlayerBeta.exe", "MercuryStudioBeta.exe"} {
 		path := filepath.Join(release, name)
+
 		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
+
 		if !info.Mode().IsRegular() || info.Size() == 0 {
 			return fmt.Errorf("invalid executable %s", path)
 		}
 	}
+
 	setup := filepath.Join(root, output)
+
 	if _, err := os.Stat(filepath.Join(setup, "manifest.json")); err == nil {
 		return fmt.Errorf("existing signed manifest in %s, use -signed to update a signed setup", setup)
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+
 	fmt.Println("Packaging", release)
+
 	var archive bytes.Buffer
+
 	id, err := compressStagingDir(&archive, release)
 	if err != nil {
 		return err
 	}
+
 	for _, platform := range platforms {
 		dir := filepath.Join(setup, "2016", platform)
+
 		if err := clearVersionArchives(dir); err != nil {
 			return err
 		}
+
 		if _, err := publishArchive(dir, id, archive.Bytes()); err != nil {
 			return err
 		}
+
 		fmt.Println("Packaged", dir)
 	}
+
 	return nil
+}
+
+// compress a single year's merged staging directory and write it to that platform's output directory, e.g. staging/2013 + staging/2013-win-x64 -> setup/2013/win-x64/{hash}
+func deployYear(stagingDir, overlayDir, outputDir string) (ManifestEntry, error) {
+	stagingFiles, err := os.ReadDir(stagingDir)
+	if err != nil {
+		return ManifestEntry{}, fmt.Errorf("error reading staging directory %s: %w", stagingDir, err)
+	}
+
+	if len(stagingFiles) == 0 {
+		return ManifestEntry{}, fmt.Errorf("staging directory %s is empty. Please place your files in it", stagingDir)
+	}
+
+	merged, err := assembleStaging(stagingDir, overlayDir)
+	if err != nil {
+		return ManifestEntry{}, fmt.Errorf("error assembling staging directory: %w", err)
+	}
+
+	defer os.RemoveAll(merged)
+
+	fmt.Printf("Deploying %s + %s -> %s\n", stagingDir, overlayDir, outputDir)
+
+	start := time.Now()
+	o := &bytes.Buffer{}
+
+	id, err := compressStagingDir(o, merged)
+	if err != nil {
+		return ManifestEntry{}, fmt.Errorf("error compressing staging directory: %w", err)
+	}
+
+	fmt.Printf("Staging directory compressed in %s\n", time.Since(start))
+
+	return publishArchive(outputDir, id, o.Bytes())
 }
 
 func main() {
@@ -471,36 +497,45 @@ func main() {
 	release := flag.String("release", "", "complete 2016 release directory for local packages")
 	signed := flag.Bool("signed", false, "build the signed setup from staging without prompting")
 	keyFlag := flag.String("key", "", "path to the ECDSA P-256 PKCS#8 signing key (default $MERCURY_SIGNING_KEY or signing-key.pem)")
+
 	flag.Parse()
 
-	if flag.NArg() != 0 || (*release != "" && (*signed || *keyFlag != "")) {
+	if flag.NArg() != 0 || *release != "" && (*signed || *keyFlag != "") {
 		flag.Usage()
 		os.Exit(2)
 	}
+
 	if !*signed && *keyFlag == "" {
 		if *release == "" {
 			fmt.Print("2016 release directory (Enter for signed staging): ")
+
 			var err error
+
 			*release, err = readReleasePath(os.Stdin)
 			if err != nil {
 				fmt.Println(err)
 				os.Exit(1)
 			}
 		}
+
 		if *release != "" {
 			root := "."
+
 			if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), "Deployer.exe") {
 				root = filepath.Dir(exe)
 			}
+
 			if err := deployLocal(*release, root); err != nil {
 				fmt.Println("Local deployment failed:", err)
 				os.Exit(1)
 			}
+
 			return
 		}
 	}
 
 	keyPath := resolveSigningKeyPath(*keyFlag)
+
 	key, err := loadSigningKey(keyPath)
 	if err != nil {
 		fmt.Println("Error loading signing key:", err)
@@ -530,12 +565,16 @@ func main() {
 		}
 
 		platform := "linux-x64"
+
 		if strings.HasSuffix(launcherName, ".exe") {
 			platform = "win-x64"
 		}
 
 		sum := sha3.Sum256(launcherData)
-		launcherEntries[platform] = LauncherEntry{Size: int64(len(launcherData)), Hash: hex.EncodeToString(sum[:])}
+		launcherEntries[platform] = LauncherEntry{
+			Size: int64(len(launcherData)),
+			Hash: hex.EncodeToString(sum[:]),
+		}
 
 		// copy launcher to output directory
 		outputLauncherFile, err := os.Create(output + "/" + launcherName)
@@ -543,10 +582,12 @@ func main() {
 			fmt.Printf("Error creating output launcher file %s: %v\n", launcherName, err)
 			os.Exit(1)
 		}
+
 		if _, err := outputLauncherFile.Write(launcherData); err != nil {
 			fmt.Printf("Error writing to output launcher file %s: %v\n", launcherName, err)
 			os.Exit(1)
 		}
+
 		if err := outputLauncherFile.Close(); err != nil {
 			fmt.Printf("Error closing output launcher file %s: %v\n", launcherName, err)
 			os.Exit(1)
@@ -556,7 +597,8 @@ func main() {
 	}
 
 	// each year and platform gets its own merged staging directory and output directory, so the Launcher can fetch per-platform clients from setup.<domain>/<year>/<platform>/...
-	failed := false
+	var failed bool
+
 	years := map[string]map[string]ManifestEntry{}
 
 	for _, year := range []string{"2013", "2016"} {
@@ -567,7 +609,9 @@ func main() {
 			if err != nil {
 				fmt.Printf("Error deploying %s for %s: %v\n", year, platform, err)
 				fmt.Println("Skipping to next platform...")
+
 				failed = true
+
 				continue
 			}
 
@@ -586,6 +630,5 @@ func main() {
 	}
 
 	fmt.Println("Setup manifest signed and written.")
-
 	fmt.Println("Setup deployer completed successfully.")
 }
