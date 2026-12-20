@@ -63,7 +63,7 @@ func parseAndroidRelease(certs, badging string) (androidRelease, error) {
 	release.PackageName = androidPackage
 	release.VersionCode = int(code)
 	release.VersionName = match[3]
-	release.File = fmt.Sprintf("Mercury-%d.apk", code)
+	release.File = "Mercury.apk"
 	return release, nil
 }
 
@@ -109,7 +109,7 @@ func deployAndroid(root, apk, tools string) error {
 		return err
 	}
 	defer src.Close()
-	dir := filepath.Join(root, output, "2016", "android-arm64")
+	dir := filepath.Join(root, output, "android")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
@@ -133,16 +133,14 @@ func deployAndroid(root, apk, tools string) error {
 	}
 	release.Size = size
 	release.SHA256 = hex.EncodeToString(hash.Sum(nil))
-	webDir := filepath.Join(root, output, "android")
-	if err := publishAndroid(dir, webDir, temp.Name(), release); err != nil {
+	if err := publishAndroid(dir, temp.Name(), release); err != nil {
 		return err
 	}
 	fmt.Printf("Staged %s and version.json in %s\n", release.File, dir)
-	fmt.Printf("Staged direct download at %s\n", filepath.Join(webDir, "Mercury.apk"))
 	return nil
 }
 
-func publishAndroid(dir, webDir, pending string, release androidRelease) error {
+func publishAndroid(dir, pending string, release androidRelease) error {
 	// Serialize the version check and feed switch across concurrent deployments.
 	lock := filepath.Join(dir, ".publish-lock")
 	if err := os.Mkdir(lock, 0700); err != nil {
@@ -162,55 +160,16 @@ func publishAndroid(dir, webDir, pending string, release androidRelease) error {
 		return err
 	}
 
-	// Keep old APKs available and never replace the bytes at a published URL.
-	dest := filepath.Join(dir, release.File)
-	existing, err := os.Open(dest)
-	switch {
-	case err == nil:
-		hash := sha256.New()
-		n, err := io.Copy(hash, existing)
-		existing.Close()
-		if err != nil || n != release.Size || hex.EncodeToString(hash.Sum(nil)) != release.SHA256 {
-			return fmt.Errorf("%s already exists with different content", dest)
-		}
-	case errors.Is(err, os.ErrNotExist):
-		if err := os.Chmod(pending, 0644); err != nil {
-			return err
-		}
-		if err := os.Rename(pending, dest); err != nil {
-			return err
-		}
-	default:
-		return err
-	}
 	feed, err := json.MarshalIndent(release, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := writeManifestFile(dir, "version.json", feed); err != nil {
+	// Publish the verified APK first. Clients reject stale metadata by size and SHA-256.
+	if err := os.Chmod(pending, 0644); err != nil {
 		return err
 	}
-	// Keep the website's mutable download separate from immutable updater files.
-	return stageAndroidDownload(webDir, dest)
-}
-
-func stageAndroidDownload(dir, apk string) error {
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.Rename(pending, filepath.Join(dir, release.File)); err != nil {
 		return err
 	}
-	src, err := os.Open(apk)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	tmp, err := os.CreateTemp(dir, ".pending-*.apk")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, copyErr := io.Copy(tmp, src)
-	if err := errors.Join(copyErr, tmp.Chmod(0644), tmp.Close()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, "Mercury.apk"))
+	return writeManifestFile(dir, "version.json", feed)
 }

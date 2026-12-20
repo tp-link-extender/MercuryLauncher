@@ -26,8 +26,11 @@ From the Deployer directory, build the Go program with `go build -o Deployer.exe
 
 For each new build, increase `versionCode` and set `versionName` in Android/Modern/build.gradle. Build with `assembleRelease` and sign with the original Mercury release key before deployment. The Go Deployer checks the signing certificate, package, ABI and alignment and refuses to reuse a version code for different bytes.
 
-For the website, upload `setup/android/Mercury.apk` to `https://setup.mercs.dev/android/Mercury.apk` with `Cache-Control: no-cache`. The Android deployer refreshes this direct download on every release.
+The website and in-app updater share one APK. Upload these two files from `setup/android/` in order:
 
-Publish the contents of `setup/2016/android-arm64/` to the matching directory on `https://setup.mercs.dev`. Upload the versioned APK first and `version.json` last. Serve both directly over HTTPS without redirects. Use `application/vnd.android.package-archive` for APK files and `Cache-Control: no-cache` for the JSON. Keep previously advertised APKs available to clients that already fetched the previous feed.
+1. `Mercury.apk` to `https://setup.mercs.dev/android/Mercury.apk`
+2. `version.json` to `https://setup.mercs.dev/android/version.json`
+
+Serve both directly over HTTPS without redirects and with `Cache-Control: no-cache`. Use `application/vnd.android.package-archive` for the APK. Build 103 checks the old update path, so users on that build must install build 104 or later manually once.
 
 Release build 103 is the first with this updater. Install it manually once. Future builds prompt at login or session restore. Android may require enabling installs from Mercury and confirming the update. Debug builds use a different signing key and cannot update to a release in place.
