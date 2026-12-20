@@ -15,3 +15,19 @@ Comes with approximate sizes
 
 `dotnet publish --nologo -o ./out -r linux-x64`  
 20.78MB trimmed + no symbols
+
+## Interactive deployment
+
+Run `.\Deployer.exe` from the Deployer directory. Choose **1** for desktop clients, **2** for the Android APK, **3** for both, or **Q** to cancel. For desktop deployments, enter a local 2016 release directory or press Enter to use signed staging. Both runs desktop first and stops if it fails. Android uses the default signed APK. Explicit flags skip the menu.
+
+## Android ARM64 releases
+
+From the Deployer directory, build the Go program with `go build -o Deployer.exe .` and run `.\Deployer.exe -android`. The command reads the signed APK, Android SDK Build Tools and JDK from the sibling roblox-source checkout. Override the inputs with `-apk <file>` and `-build-tools <directory>`. If the bundled JDK is absent, the deployer uses JAVA_HOME or Java on PATH. The desktop launcher manifest stays unchanged.
+
+For each new build, increase `versionCode` and set `versionName` in Android/Modern/build.gradle. Build with `assembleRelease` and sign with the original Mercury release key before deployment. The Go Deployer checks the signing certificate, package, ABI and alignment and refuses to reuse a version code for different bytes.
+
+For the website, upload `setup/android/Mercury.apk` to `https://setup.mercs.dev/android/Mercury.apk` with `Cache-Control: no-cache`. The Android deployer refreshes this direct download on every release.
+
+Publish the contents of `setup/2016/android-arm64/` to the matching directory on `https://setup.mercs.dev`. Upload the versioned APK first and `version.json` last. Serve both directly over HTTPS without redirects. Use `application/vnd.android.package-archive` for APK files and `Cache-Control: no-cache` for the JSON. Keep previously advertised APKs available to clients that already fetched the previous feed.
+
+Release build 103 is the first with this updater. Install it manually once. Future builds prompt at login or session restore. Android may require enabling installs from Mercury and confirming the update. Debug builds use a different signing key and cannot update to a release in place.

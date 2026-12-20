@@ -136,6 +136,10 @@ func writeManifest(outputDir string, years map[string]map[string]ManifestEntry, 
 		return err
 	}
 
+	return writeManifestFile(outputDir, "manifest.json", data)
+}
+
+func writeManifestFile(outputDir, filename string, data []byte) error {
 	temp, err := os.CreateTemp(outputDir, ".manifest-*")
 	if err != nil {
 		return fmt.Errorf("create temporary manifest file: %w", err)
@@ -157,7 +161,7 @@ func writeManifest(outputDir string, years map[string]map[string]ManifestEntry, 
 		return fmt.Errorf("close manifest file: %w", err)
 	}
 
-	if err := os.Rename(tempPath, filepath.Join(outputDir, "manifest.json")); err != nil {
+	if err := os.Rename(tempPath, filepath.Join(outputDir, filename)); err != nil {
 		return fmt.Errorf("replace manifest file: %w", err)
 	}
 
@@ -395,12 +399,39 @@ func resolveSigningKeyPath(flagValue string) string {
 	return defaultSigningKey
 }
 
-func readReleasePath(input io.Reader) (string, error) {
-	line, err := bufio.NewReader(input).ReadString('\n')
-	if err != nil && err != io.EOF {
-		return "", err
+type deployment struct {
+	desktop bool
+	android bool
+	release string // Empty uses signed desktop staging.
+}
+
+func promptDeployment(input io.Reader, out io.Writer) (deployment, error) {
+	scanner := bufio.NewScanner(input)
+	fmt.Fprintln(out, "What would you like to deploy?")
+	fmt.Fprintln(out, "  1. Desktop clients")
+	fmt.Fprintln(out, "  2. Android APK")
+	fmt.Fprintln(out, "  3. Both")
+	for {
+		fmt.Fprint(out, "Choose 1, 2 or 3 (Q to cancel): ")
+		if !scanner.Scan() {
+			return deployment{}, scanner.Err()
+		}
+		switch choice := strings.ToLower(strings.TrimSpace(scanner.Text())); choice {
+		case "q":
+			return deployment{}, nil
+		case "2":
+			return deployment{android: true}, nil
+		case "1", "3":
+			fmt.Fprint(out, "2016 release directory (Enter for signed staging): ")
+			if !scanner.Scan() {
+				return deployment{}, scanner.Err()
+			}
+			path := strings.Trim(strings.TrimSpace(scanner.Text()), `"`)
+			return deployment{desktop: true, android: choice == "3", release: path}, nil
+		default:
+			fmt.Fprintln(out, "Invalid choice. Please try again.")
+		}
 	}
-	return strings.Trim(strings.TrimSpace(line), `"`), nil
 }
 
 // remove old client archives, leaving the version file and any unrelated files in place
@@ -465,42 +496,61 @@ func deployLocal(release, root string) error {
 	return nil
 }
 
+func deployerRoot() string {
+	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), "Deployer.exe") {
+		return filepath.Dir(exe)
+	}
+	return "."
+}
+
 func main() {
 	fmt.Println("MERCURY SETUP DEPLOYER 5")
 
 	release := flag.String("release", "", "complete 2016 release directory for local packages")
+	android := flag.Bool("android", false, "stage the signed Mercury ARM64 APK and update feed")
+	apk := flag.String("apk", "", "signed APK path for -android (defaults to the sibling AndroidTools release)")
+	buildTools := flag.String("build-tools", "", "Android SDK build-tools directory for -android")
 	signed := flag.Bool("signed", false, "build the signed setup from staging without prompting")
 	keyFlag := flag.String("key", "", "path to the ECDSA P-256 PKCS#8 signing key (default $MERCURY_SIGNING_KEY or signing-key.pem)")
 	flag.Parse()
 
-	if flag.NArg() != 0 || (*release != "" && (*signed || *keyFlag != "")) {
+	if flag.NArg() != 0 || (*release != "" && (*signed || *keyFlag != "")) ||
+		(*android && (*release != "" || *signed || *keyFlag != "")) ||
+		(!*android && (*apk != "" || *buildTools != "")) {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if !*signed && *keyFlag == "" {
-		if *release == "" {
-			fmt.Print("2016 release directory (Enter for signed staging): ")
-			var err error
-			*release, err = readReleasePath(os.Stdin)
-			if err != nil {
-				fmt.Println(err)
-				os.Exit(1)
-			}
+	plan := deployment{desktop: !*android, android: *android, release: *release}
+	if len(os.Args) == 1 {
+		var err error
+		plan, err = promptDeployment(os.Stdin, os.Stdout)
+		if err != nil {
+			fmt.Println("Could not read deployment choice:", err)
+			os.Exit(1)
 		}
-		if *release != "" {
-			root := "."
-			if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), "Deployer.exe") {
-				root = filepath.Dir(exe)
-			}
-			if err := deployLocal(*release, root); err != nil {
-				fmt.Println("Local deployment failed:", err)
-				os.Exit(1)
-			}
+		if !plan.desktop && !plan.android {
+			fmt.Println("Deployment cancelled.")
 			return
 		}
 	}
+	if plan.desktop {
+		if plan.release == "" {
+			deploySigned(resolveSigningKeyPath(*keyFlag))
+		} else if err := deployLocal(plan.release, deployerRoot()); err != nil {
+			fmt.Println("Local deployment failed:", err)
+			os.Exit(1)
+		}
+	}
+	if plan.android {
+		if err := deployAndroid(deployerRoot(), *apk, *buildTools); err != nil {
+			fmt.Println("Android deployment failed:", err)
+			os.Exit(1)
+		}
+	}
+	fmt.Println("Setup deployer completed successfully.")
+}
 
-	keyPath := resolveSigningKeyPath(*keyFlag)
+func deploySigned(keyPath string) {
 	key, err := loadSigningKey(keyPath)
 	if err != nil {
 		fmt.Println("Error loading signing key:", err)
@@ -586,6 +636,4 @@ func main() {
 	}
 
 	fmt.Println("Setup manifest signed and written.")
-
-	fmt.Println("Setup deployer completed successfully.")
 }
