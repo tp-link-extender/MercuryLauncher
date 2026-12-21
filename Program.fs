@@ -953,6 +953,20 @@ let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket year (p
         >>= trigger u [ Text $"Clearing old versions..." ]
         >>= clearOldVersions p year v
 
+let installVersion client (u: Event<Update list>) year executable (manifest: SetupManifest) =
+    getPath year manifest.Client.Version
+    >>= log
+    >>= trigger u [ Text "Getting client..." ]
+    >>= ensurePath executable
+    >>= log
+    >>= trigger u [ Text "Downloading client..." ]
+    >>= downloadAndInstallClient client u manifest.Client
+    >>= ensurePath launcherPath
+    >>= log
+    >>= trigger u [ Text "Downloading launcher..." ]
+    >>= downloadAndInstallLauncher client u manifest
+    >>= log
+
 let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     u.Trigger [ Text $"Connecting to {name}..."; Indeterminate false ]
 
@@ -961,27 +975,15 @@ let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     let result =
         requestManifest client year
         >>= log
-        >>= fun manifest ->
-            getPath year manifest.Client.Version
-            >>= log
-            >>= trigger u [ Text "Getting client..." ]
-            >>= ensurePath playerPath
-            >>= log
-            >>= trigger u [ Text "Downloading client..." ]
-            >>= downloadAndInstallClient client u manifest.Client
-            >>= ensurePath launcherPath
-            >>= log
-            >>= trigger u [ Text "Downloading launcher..." ]
-            >>= downloadAndInstallLauncher client u manifest
-            >>= log
-            >>= yes (fun () -> log "register time" |> ignore)
-            >>= trigger u [ Text "Registering protocol..." ]
-            >>= (if Environment.OSVersion.Platform = PlatformID.Win32NT then
-                     registerURIWindows
-                 else
-                     registerURILinux)
-            >>= yes (fun () -> log "registered" |> ignore)
-            >>= launchAndComplete c u ticket year
+        >>= installVersion client u year playerPath
+        >>= yes (fun () -> log "register time" |> ignore)
+        >>= trigger u [ Text "Registering protocol..." ]
+        >>= (if Environment.OSVersion.Platform = PlatformID.Win32NT then
+                 registerURIWindows
+             else
+                 registerURILinux)
+        >>= yes (fun () -> log "registered" |> ignore)
+        >>= launchAndComplete c u ticket year
 
     match result with
     | Ok _ ->
@@ -1062,7 +1064,44 @@ let installedVersionFolder year =
     else
         None
 
-// starts an installed executable (the Studio or the client) directly, without the launcher window, and returns the exit code for the command
+let startStudio (args: string array) exe =
+    if Environment.OSVersion.Platform = PlatformID.Win32NT then
+        try
+            let info = ProcessStartInfo(FileName = exe, UseShellExecute = false)
+            info.Environment["MERCURY_STUDIO_LAUNCHED"] <- "1"
+            args |> Array.iter info.ArgumentList.Add
+            use studio = Process.Start info
+            Ok()
+        with e -> Error(FailedToLaunch e)
+    else
+        try
+            startProcessUmu exe args |> ignore
+            Ok()
+        with e -> Error(FailedToLaunchUmu e)
+
+let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
+    u.Trigger [ Text "Checking for Studio updates..."; Indeterminate true ]
+    use check = new HttpClient(Timeout = TimeSpan.FromSeconds 10.)
+    let result =
+        match requestManifest check year with
+        | Ok manifest ->
+            use client = new HttpClient()
+            installVersion client u year studioPath manifest
+            >>= fun (p, y, v) -> startStudio args (studioPath p y v)
+        | Error (FailedToConnect _ | ManifestFailedToGet _ as failure) ->
+            // Only fall back for availability failures, never failed verification.
+            match installedVersionFolder year with
+            | Some folder ->
+                let exe = Path.Combine(folder, $"{name}StudioBeta.exe")
+                if File.Exists exe then startStudio args exe else Error failure
+            | None -> Error failure
+        | Error failure -> Error failure
+
+    match result with
+    | Ok () -> c.Trigger Shutdown
+    | Error failure -> handleError c failure
+
+// The client command still starts the installed player directly.
 let runInstalled (exeName: string) year (args: string array) =
     match installedVersionFolder year with
     | None ->
@@ -1093,13 +1132,12 @@ let commandYear (args: string array) =
     | Some "2016" -> Client2016, Array.tail args
     | _ -> Client2013, args
 
-// `mercurylauncher studio [2013|2016] [args]` and `mercurylauncher client [2013|2016] [args]` start an installed Studio or client
 [<EntryPoint; STAThread>]
 let main args =
     match args |> Array.tryHead with
     | Some "studio" ->
         let year, rest = commandYear (Array.tail args)
-        exit (runInstalled "StudioBeta.exe" year rest)
+        startApp (initStudio year rest)
     | Some "client" ->
         let year, rest = commandYear (Array.tail args)
         exit (runInstalled "PlayerBeta.exe" year rest)
