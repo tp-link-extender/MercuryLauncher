@@ -567,7 +567,11 @@ let startProcessProton (exePath: string) (args: string array) =
         psi.Environment["WINEFSYNC"] <- "1"
         psi.Environment["WINE_LARGE_ADDRESS_AWARE"] <- "1"
         // Wine prints a fixme: line for every unimplemented call it runs into, which fills the terminal with stub notices. Turn those channels off, keeping err: lines, unless the user asked for a specific WINEDEBUG.
-        if String.IsNullOrEmpty psi.Environment["WINEDEBUG"] then
+        let winedebug =
+            match psi.Environment.TryGetValue "WINEDEBUG" with
+            | true, value -> value
+            | _ -> null
+        if String.IsNullOrEmpty winedebug then
             psi.Environment["WINEDEBUG"] <- "fixme-all"
         applyNvidiaEnvironment psi
 
