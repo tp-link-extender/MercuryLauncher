@@ -566,6 +566,9 @@ let startProcessProton (exePath: string) (args: string array) =
         psi.Environment["WINEPREFIX"] <- prefix
         psi.Environment["WINEFSYNC"] <- "1"
         psi.Environment["WINE_LARGE_ADDRESS_AWARE"] <- "1"
+        // Wine prints a fixme: line for every unimplemented call it runs into, which fills the terminal with stub notices. Turn those channels off, keeping err: lines, unless the user asked for a specific WINEDEBUG.
+        if String.IsNullOrEmpty psi.Environment["WINEDEBUG"] then
+            psi.Environment["WINEDEBUG"] <- "fixme-all"
         applyNvidiaEnvironment psi
 
     // a prefix needs filling and booting when it has never been run, or when its first boot was cut short; Studio is 32-bit, so syswow64 must be complete too
