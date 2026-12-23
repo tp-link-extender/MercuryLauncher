@@ -476,46 +476,41 @@ let untarClient basePath year v (archivePath: string) =
                 Directory.Delete(directory, true)
         with _ -> ()
 
-    let tempDir = (Directory.CreateTempSubdirectory("mercury-launcher-")).FullName
+    // each install is staged in full before it's moved into place, so a player executable there means the install is complete
+    let installed () = File.Exists(playerPath basePath year v)
 
     try
-        printfn $"Extracting to temp dir: {tempDir}"
-
-        // decompress straight from the archive file and only extract regular files and directories so symlink entries cannot redirect the copy that follows
-        do
-            use gz = new GZipStream(File.OpenRead archivePath, CompressionMode.Decompress)
-            extractTar gz tempDir
-
         printfn $"Staging install for {path}"
 
-        Directory.CreateDirectory installParent |> ignore
         Directory.CreateDirectory stagingDir |> ignore
 
-        for filePath in Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories) do
-            let relativePath = filePath.Substring(tempDir.Length).TrimStart Path.DirectorySeparatorChar
-            let destPath = Path.Combine(stagingDir, relativePath)
-            let destDir = Path.GetDirectoryName destPath
+        // decompress straight from the archive file into the staging folder, which starts out empty, and only extract regular files and directories so no entry can redirect a later one through a symlink
+        do
+            use gz = new GZipStream(File.OpenRead archivePath, CompressionMode.Decompress)
+            extractTar gz stagingDir
 
-            if not (Directory.Exists destDir) then
-                Directory.CreateDirectory destDir |> ignore
+        // Another launcher may have finished installing this version during the download, and its client may be running from there, so leave that install alone.
+        if installed () then
+            tryDeleteDirectory stagingDir
+        else
+            // Keep the existing installation until the full replacement has been extracted.
+            if Directory.Exists path then
+                Directory.Move(path, backupDir)
 
-            File.Copy(filePath, destPath)
+            try
+                Directory.Move(stagingDir, path)
+            with _ ->
+                if Directory.Exists backupDir && not (Directory.Exists path) then
+                    Directory.Move(backupDir, path)
 
-        // Keep the existing installation until the full replacement has been copied.
-        if Directory.Exists path then
-            Directory.Move(path, backupDir)
+                // another launcher moving its own install into place first is as good as this one succeeding
+                if not (installed ()) then
+                    reraise()
 
-        try
-            Directory.Move(stagingDir, path)
-        with _ ->
-            if Directory.Exists backupDir && not (Directory.Exists path) then
-                Directory.Move(backupDir, path)
+                tryDeleteDirectory stagingDir
 
-            reraise()
-
-        // A leftover backup is preferable to reporting a failed install after the new version is live.
-        tryDeleteDirectory backupDir
-        tryDeleteDirectory tempDir
+            // A leftover backup is preferable to reporting a failed install after the new version is live.
+            tryDeleteDirectory backupDir
 
         printfn $"Client installed to {path}"
 
@@ -523,7 +518,6 @@ let untarClient basePath year v (archivePath: string) =
 
     with e ->
         tryDeleteDirectory stagingDir
-        tryDeleteDirectory tempDir
         Error(FailedToInstall("client", e))
 
 let ensurePath fn (p, year, v) = Ok(File.Exists(fn p year v), p, year, v)
@@ -768,24 +762,24 @@ MimeType=x-scheme-handler/{launcherScheme};
 let checkThatItLaunchedCorrectly (p: Process) =
     if p.HasExited then Error ClientNotFound else Ok()
 
-// clear old versions of this client year only, leaving the other year's installation (e.g. 2013 alongside 2016) untouched. only completed "version-*" installs and leftover backups older than a day are removed, so another launcher's in-progress ".version-*" staging or recent backup folders survive, and the folder this launcher is running from is kept since Windows cannot delete it.
+// clear old versions of this client year only, leaving the other year's installation (e.g. 2013 alongside 2016) untouched. only completed "version-*" installs, and staging and backup folders older than a day left behind by an interrupted install, are removed, so another launcher's in-progress ".version-*" folders survive, and the folder this launcher is running from is kept since Windows cannot delete it.
 let clearOldVersions (p: string) year v () =
     let path = yearPath p year
     let current = versionPath p year v
     let running = Path.GetDirectoryName(Environment.ProcessPath: string)
-    let backupCutoff = DateTime.UtcNow.AddDays -1.0
+    let leftoverCutoff = DateTime.UtcNow.AddDays -1.0
 
     if Directory.Exists path then
         let obsoleteVersions =
             Directory.GetDirectories(path, "version-*")
             |> Array.filter (fun d -> d <> current && d <> running)
 
-        let oldBackups =
-            Directory.GetDirectories(path, ".version-*-backup-*")
-            |> Array.filter (fun d -> d <> current && d <> running && Directory.GetLastWriteTimeUtc d < backupCutoff)
+        let leftovers =
+            Directory.GetDirectories(path, ".version-*")
+            |> Array.filter (fun d -> d <> current && d <> running && Directory.GetLastWriteTimeUtc d < leftoverCutoff)
 
         let failedVersions =
-            Array.append obsoleteVersions oldBackups
+            Array.append obsoleteVersions leftovers
             |> Array.map (fun d ->
                 try
                     Directory.Delete(d, true)
