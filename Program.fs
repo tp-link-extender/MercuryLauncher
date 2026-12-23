@@ -188,11 +188,17 @@ let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thin
                     let upd =
                         match Option.ofNullable contentLength with
                         | Some length when length > 0L ->
+                            // the window renders on every update, so limit how often they're sent rather than sending one for each block read
+                            let sinceUpdate = Stopwatch.StartNew()
+
                             fun (r: int64) ->
-                                u.Trigger [
-                                    Progress(float (r * 100L) / float length)
-                                    Text $"Downloading {thing}... ({r / 1000L}k / {length / 1000L}k)"
-                                ]
+                                if r = length || sinceUpdate.ElapsedMilliseconds >= 50L then
+                                    sinceUpdate.Restart()
+
+                                    u.Trigger [
+                                        Progress(float (r * 100L) / float length)
+                                        Text $"Downloading {thing}... ({r / 1000L}k / {length / 1000L}k)"
+                                    ]
                         | _ -> fun (_: int64) -> ()
 
                     use stream = response.Content.ReadAsStreamAsync().Result

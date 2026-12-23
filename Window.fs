@@ -73,21 +73,20 @@ let view (u: IEvent<Update list>) =
         let progress = ctx.useState (0., renderOnChange = false)
         let indeterminate = ctx.useState (true, renderOnChange = false)
 
-        let mutable sub: IDisposable = null
+        // Subscribe once for the life of the window. Resubscribing on every render would miss any update sent between 2 renders, such as the last one before a long step. Updates come from the install thread, so hand them to the UI thread, which also keeps them in order.
+        ctx.useEffect (
+            (fun () ->
+                u.Subscribe(fun updates ->
+                    Dispatcher.UIThread.Post(fun () ->
+                        for update in updates do
+                            match update with
+                            | Text t -> textState.Set t
+                            | Progress p -> progress.Set p
+                            | Indeterminate i -> indeterminate.Set i
 
-        sub <-
-            u.Subscribe(fun updates ->
-                for update in updates do
-                    match update with
-                    | Text t -> textState.Set t
-                    | Progress p -> progress.Set p
-                    | Indeterminate i -> indeterminate.Set i
-
-                if sub <> null then
-                    sub.Dispose()
-                    sub <- null
-
-                ctx.forceRender ())
+                        ctx.forceRender ()))),
+            [ EffectTrigger.AfterInit ]
+        )
 
         let textSize = 24
         let padding = 20
