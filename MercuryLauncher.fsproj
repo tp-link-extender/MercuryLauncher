@@ -24,6 +24,14 @@
 		<Compile Include="Config.fs" />
 		<Compile Include="Window.fs" />
 		<Compile Include="Sha3.fs" />
+		<Compile Include="Types.fs" />
+		<Compile Include="Paths.fs" />
+		<Compile Include="Download.fs" />
+		<Compile Include="Manifest.fs" />
+		<Compile Include="Install.fs" />
+		<Compile Include="Launch.fs" />
+		<Compile Include="Register.fs" />
+		<Compile Include="Errors.fs" />
 		<Compile Include="Program.fs" />
 	</ItemGroup>
 	<ItemGroup>
