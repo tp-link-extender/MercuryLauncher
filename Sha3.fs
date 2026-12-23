@@ -1,6 +1,7 @@
 module Sha3
 
 open System.IO
+open System.Security.Cryptography
 
 // Keccak-f[1600] round constants.
 let private roundConstants =
@@ -156,7 +157,7 @@ let sha3_256 (data: byte array) : byte array =
     hasher.Absorb(data, 0, data.Length)
     hasher.Finish()
 
-let sha3_256_stream (stream: Stream) : byte array =
+let sha3_256_stream_managed (stream: Stream) : byte array =
     let hasher = Sha3_256()
     let buffer = Array.zeroCreate<byte> 8192
     let mutable read = stream.Read(buffer, 0, buffer.Length)
@@ -166,3 +167,10 @@ let sha3_256_stream (stream: Stream) : byte array =
         read <- stream.Read(buffer, 0, buffer.Length)
 
     hasher.Finish()
+
+// The system's own implementation is many times faster, but Windows only has one from Windows 11 24H2
+let sha3_256_stream (stream: Stream) : byte array =
+    if SHA3_256.IsSupported then
+        SHA3_256.HashData stream
+    else
+        sha3_256_stream_managed stream
