@@ -15,3 +15,5 @@ Comes with approximate sizes
 
 `dotnet publish --nologo -o ./out -r linux-x64`  
 20.78MB trimmed + no symbols
+
+On NixOS, use `./publish-linux.sh` instead, which needs Podman. NixOS's own .NET SDK makes a launcher that only runs on NixOS.
