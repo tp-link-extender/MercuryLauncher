@@ -1072,7 +1072,7 @@ let installedVersionFolder year =
     else
         None
 
-// starts an installed executable (the Studio or the client) directly, without the launcher window, and returns the exit code for the command
+// starts an installed executable (the Studio or the client) directly, without the launcher window, waits for it to close, and returns its exit code
 let runInstalled (exeName: string) year (args: string array) =
     match installedVersionFolder year with
     | None ->
@@ -1086,12 +1086,15 @@ let runInstalled (exeName: string) year (args: string array) =
             1
         else
             try
-                if Environment.OSVersion.Platform = PlatformID.Win32NT then
-                    startProcess exe args |> ignore
-                else
-                    startProcessUmu exe args |> ignore
+                use proc =
+                    if Environment.OSVersion.Platform = PlatformID.Win32NT then
+                        startProcess exe args
+                    else
+                        startProcessUmu exe args
 
-                0
+                // stay in the foreground until it closes, otherwise the shell takes the terminal back while Wine is still printing to it
+                proc.WaitForExit()
+                proc.ExitCode
             with e ->
                 eprintfn $"Failed to start {exe}: {e.Message}"
                 1
