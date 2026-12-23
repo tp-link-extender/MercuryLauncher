@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func writeTestFile(t *testing.T, path, content string, mode os.FileMode) {
@@ -76,6 +77,44 @@ func TestArchiveLeavesOutOwner(t *testing.T) {
 
 	if len(got) != 3 || got["content/a.txt"] != "hi" || got["helper"] != "run" || modes["helper"] != 0o755 {
 		t.Errorf("unexpected archive contents %v with modes %v", got, modes)
+	}
+}
+
+func TestVersionFollowsContents(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "content", "a.txt")
+	writeTestFile(t, path, "hi", 0o644)
+
+	build := func() (string, []byte) {
+		t.Helper()
+
+		var archive bytes.Buffer
+
+		id, err := compressStagingDir(&archive, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return id, archive.Bytes()
+	}
+
+	id, archive := build()
+
+	for _, touched := range []string{path, filepath.Dir(path)} {
+		later := time.Now().Add(time.Hour)
+		if err := os.Chtimes(touched, later, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if sameID, same := build(); sameID != id || !bytes.Equal(same, archive) {
+		t.Error("unchanged files were given a new version")
+	}
+
+	writeTestFile(t, path, "ho", 0o644)
+
+	if newID, _ := build(); newID == id {
+		t.Error("changed files kept the same version")
 	}
 }
 

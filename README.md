@@ -22,6 +22,12 @@ On NixOS, use `./publish-linux.sh` instead, which needs Podman. NixOS's own .NET
 
 Run `.\Deployer.exe` from the Deployer directory. Choose **1** for desktop clients, **2** for the Android APK, **3** for both, or **Q** to cancel. For desktop deployments, enter a local 2016 release directory or press Enter to use signed staging. Both runs desktop first and stops if it fails. Android uses the default signed APK. Explicit flags skip the menu.
 
+## Launcher and client updates
+
+Each time it runs, an installed launcher compares itself with the signed manifest and downloads the new one if they differ. The new launcher is used from the next run onwards.
+
+A client's version comes from its files' contents, so redeploying unchanged files does not make players download them again.
+
 ## Android ARM64 releases
 
 From the Deployer directory, build the Go program with `go build -o Deployer.exe .` and run `.\Deployer.exe -android`. The command reads the signed APK, Android SDK Build Tools and JDK from the sibling roblox-source checkout. Override the inputs with `-apk <file>` and `-build-tools <directory>`. If the bundled JDK is absent, the deployer uses JAVA_HOME or Java on PATH. The desktop launcher manifest stays unchanged.

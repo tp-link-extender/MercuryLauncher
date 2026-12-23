@@ -136,7 +136,7 @@ func clearVersionArchives(dir string) error {
 	return nil
 }
 
-// addTree writes a directory's files and folders to a tar archive. Unlike tar.Writer.AddFS, it leaves out the user and group names and IDs of whoever runs the Deployer, since the archives are public
+// addTree writes a directory's files and folders to a tar archive. Unlike tar.Writer.AddFS, it leaves out the user and group names and IDs of whoever runs the Deployer, since the archives are public, and modification times, so that unchanged files keep the same version
 func addTree(w *tar.Writer, dir string) error {
 	fsys := os.DirFS(dir)
 
@@ -162,6 +162,7 @@ func addTree(w *tar.Writer, dir string) error {
 		header.Name = path
 		header.Uid, header.Gid = 0, 0
 		header.Uname, header.Gname = "", ""
+		header.ModTime = time.Time{}
 
 		if entry.IsDir() {
 			header.Name += "/"
@@ -187,13 +188,14 @@ func addTree(w *tar.Writer, dir string) error {
 
 func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) {
 	gz, _ := gzip.NewWriterLevel(o, gzip.BestCompression)
-	w := tar.NewWriter(gz)
+	hash := sha3.NewSHAKE256()
+	w := tar.NewWriter(io.MultiWriter(gz, hash))
 
 	if err = addTree(w, staging); err != nil {
 		return
 	}
 
-	// close the writers before hashing so the buffer holds the complete archive and each year's content hashes uniquely
+	// close the tar writer before reading the hash, so it covers the complete archive
 	if err = w.Close(); err != nil {
 		return
 	}
@@ -202,10 +204,11 @@ func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) 
 		return
 	}
 
-	hash := sha3.SumSHAKE256(o.Bytes(), 8)
-	enchash := encoding.EncodeToString(hash[:])
+	// the version comes from the uncompressed contents, so a Go update that compresses differently doesn't make everyone download the same files again
+	sum := make([]byte, 8)
+	hash.Read(sum)
 
-	return enchash, nil
+	return encoding.EncodeToString(sum), nil
 }
 
 // copyTree copies src into dst, preserving file modes and following symlinks so the merged tree holds regular files and directories only (the launcher rejects symlink entries when extracting). Files already present in dst are replaced.
