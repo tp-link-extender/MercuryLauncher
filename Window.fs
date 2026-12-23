@@ -23,6 +23,7 @@ type Update =
 type Control =
     | SuccessMessage of string
     | ErrorMessage of string
+    | Hide
     | Shutdown
 
 let width = 500
@@ -158,7 +159,7 @@ let view (u: IEvent<Update list>) =
 
         Grid.create [ Grid.children [ bg; fg ] ])
 
-type MainWindow(xfn) =
+type MainWindow(xfn) as this =
     inherit HostWindow()
 
     let controlEvent = new Event<Control>()
@@ -206,6 +207,7 @@ type MainWindow(xfn) =
             | ErrorMessage text ->
                 hadError <- true
                 showMessagePopup text
+            | Hide -> Dispatcher.UIThread.Post(fun () -> this.Hide())
             | Shutdown ->
                 // defer the exit to the UI thread; if a message popup is open, wait for the user to close it (its Closed handler triggers Shutdown again, at which point this can actually exit)
                 Dispatcher.UIThread.Post(fun () ->

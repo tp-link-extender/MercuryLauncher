@@ -17,3 +17,22 @@ Comes with approximate sizes
 20.78MB trimmed + no symbols
 
 On NixOS, use `./publish-linux.sh` instead, which needs Podman. NixOS's own .NET SDK makes a launcher that only runs on NixOS.
+
+## Interactive deployment
+
+Run `.\Deployer.exe` from the Deployer directory. Choose **1** for desktop clients, **2** for the Android APK, **3** for both, or **Q** to cancel. For desktop deployments, enter a local 2016 release directory or press Enter to use signed staging. Both runs desktop first and stops if it fails. Android uses the default signed APK. Explicit flags skip the menu.
+
+## Android ARM64 releases
+
+From the Deployer directory, build the Go program with `go build -o Deployer.exe .` and run `.\Deployer.exe -android`. The command reads the signed APK, Android SDK Build Tools and JDK from the sibling roblox-source checkout. Override the inputs with `-apk <file>` and `-build-tools <directory>`. If the bundled JDK is absent, the deployer uses JAVA_HOME or Java on PATH. The desktop launcher manifest stays unchanged.
+
+For each new build, increase `versionCode` and set `versionName` in Android/Modern/build.gradle. Build with `assembleRelease` and sign with the original Mercury release key before deployment. The Go Deployer checks the signing certificate, package, ABI and alignment and refuses to reuse a version code for different bytes.
+
+The website and in-app updater share one APK. Upload these two files from `setup/android/` in order:
+
+1. `Mercury.apk` to `https://setup.mercs.dev/android/Mercury.apk`
+2. `version.json` to `https://setup.mercs.dev/android/version.json`
+
+Serve both directly over HTTPS without redirects and with `Cache-Control: no-cache`. Use `application/vnd.android.package-archive` for the APK. Build 103 checks the old update path, so users on that build must install build 104 or later manually once.
+
+Release build 103 is the first with this updater. Install it manually once. Future builds prompt at login or session restore. Android may require enabling installs from Mercury and confirming the update. Debug builds use a different signing key and cannot update to a release in place.

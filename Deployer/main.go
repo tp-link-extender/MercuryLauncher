@@ -31,52 +31,52 @@ import (
 
 type (
 	LauncherEntry struct {
-		Size int64 `json:"size"`
+		Size int64  `json:"size"`
 		Hash string `json:"hash"`
 	}
 
 	Manifest struct {
-		Payload string `json:"payload"`
+		Payload   string `json:"payload"`
 		Signature string `json:"signature"`
 	}
 
 	ManifestEntry struct {
 		Version string `json:"version"`
-		Size int64 `json:"size"`
-		Hash string `json:"hash"`
+		Size    int64  `json:"size"`
+		Hash    string `json:"hash"`
 	}
 
 	ManifestPayload struct {
-		Algorithm string `json:"algorithm"`
-		Years map[string]map[string]ManifestEntry `json:"years"`
-		Launchers map[string]LauncherEntry `json:"launchers"`
+		Algorithm string                              `json:"algorithm"`
+		Years     map[string]map[string]ManifestEntry `json:"years"`
+		Launchers map[string]LauncherEntry            `json:"launchers"`
 	}
 )
 
 const (
-	algorithm = "sha3-256"
+	algorithm         = "sha3-256"
 	defaultSigningKey = "signing-key.pem"
-	name = "Mercury"
-	output = "./setup"
-	staging = "./staging"
-	stagingD = staging + "/%s"
+	name              = "Mercury"
+	output            = "./setup"
+	staging           = "./staging"
+	stagingD          = staging + "/%s"
 )
 
 var (
 	launchers = map[string]string{
 		name + "Launcher_win-x64.exe": "./launchers/" + name + "Launcher.exe",
-		name + "Launcher_linux-x64": "./launchers/" + name + "Launcher",
+		name + "Launcher_linux-x64":   "./launchers/" + name + "Launcher",
 	}
 
 	// client archives are built per platform, so each platform downloads only its own runtime files; the base staging directory is shared and the platform staging directory (staging/<year>-<platform>) is overlaid on it
 	platforms = []string{"win-x64", "linux-x64"}
-	encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
+	encoding  = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
 )
 
 func buildManifest(years map[string]map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) ([]byte, error) {
 	payload := ManifestPayload{
 		Algorithm: algorithm,
-		Years: years,
+		Years:     years,
 		Launchers: launchers,
 	}
 
@@ -93,7 +93,7 @@ func buildManifest(years map[string]map[string]ManifestEntry, launchers map[stri
 	}
 
 	manifest := Manifest{
-		Payload: base64.StdEncoding.EncodeToString(payloadBytes),
+		Payload:   base64.StdEncoding.EncodeToString(payloadBytes),
 		Signature: base64.StdEncoding.EncodeToString(signature),
 	}
 
@@ -284,13 +284,39 @@ func loadSigningKey(path string) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-func readReleasePath(input io.Reader) (string, error) {
-	line, err := bufio.NewReader(input).ReadString('\n')
-	if err != nil && err != io.EOF {
-		return "", err
-	}
+type deployment struct {
+	desktop bool
+	android bool
+	release string // Empty uses signed desktop staging.
+}
 
-	return strings.Trim(strings.TrimSpace(line), `"`), nil
+func promptDeployment(input io.Reader, out io.Writer) (deployment, error) {
+	scanner := bufio.NewScanner(input)
+	fmt.Fprintln(out, "What would you like to deploy?")
+	fmt.Fprintln(out, "  1. Desktop clients")
+	fmt.Fprintln(out, "  2. Android APK")
+	fmt.Fprintln(out, "  3. Both")
+	for {
+		fmt.Fprint(out, "Choose 1, 2 or 3 (Q to cancel): ")
+		if !scanner.Scan() {
+			return deployment{}, scanner.Err()
+		}
+		switch choice := strings.ToLower(strings.TrimSpace(scanner.Text())); choice {
+		case "q":
+			return deployment{}, nil
+		case "2":
+			return deployment{android: true}, nil
+		case "1", "3":
+			fmt.Fprint(out, "2016 release directory (Enter for signed staging): ")
+			if !scanner.Scan() {
+				return deployment{}, scanner.Err()
+			}
+			path := strings.Trim(strings.TrimSpace(scanner.Text()), `"`)
+			return deployment{desktop: true, android: choice == "3", release: path}, nil
+		default:
+			fmt.Fprintln(out, "Invalid choice. Please try again.")
+		}
+	}
 }
 
 func resolveSigningKeyPath(flagValue string) string {
@@ -311,6 +337,10 @@ func writeManifest(outputDir string, years map[string]map[string]ManifestEntry, 
 		return err
 	}
 
+	return writeManifestFile(outputDir, "manifest.json", data)
+}
+
+func writeManifestFile(outputDir, filename string, data []byte) error {
 	temp, err := os.CreateTemp(outputDir, ".manifest-*")
 	if err != nil {
 		return fmt.Errorf("create temporary manifest file: %w", err)
@@ -334,7 +364,7 @@ func writeManifest(outputDir string, years map[string]map[string]ManifestEntry, 
 		return fmt.Errorf("close manifest file: %w", err)
 	}
 
-	if err := os.Rename(tempPath, filepath.Join(outputDir, "manifest.json")); err != nil {
+	if err := os.Rename(tempPath, filepath.Join(outputDir, filename)); err != nil {
 		return fmt.Errorf("replace manifest file: %w", err)
 	}
 
@@ -365,8 +395,8 @@ func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error)
 	sum := sha3.Sum256(archive)
 	entry := ManifestEntry{
 		Version: id,
-		Size: int64(len(archive)),
-		Hash: hex.EncodeToString(sum[:]),
+		Size:    int64(len(archive)),
+		Hash:    hex.EncodeToString(sum[:]),
 	}
 	start := time.Now()
 
@@ -491,51 +521,61 @@ func deployYear(stagingDir, overlayDir, outputDir string) (ManifestEntry, error)
 	return publishArchive(outputDir, id, o.Bytes())
 }
 
+func deployerRoot() string {
+	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), "Deployer.exe") {
+		return filepath.Dir(exe)
+	}
+	return "."
+}
+
 func main() {
 	fmt.Println("MERCURY SETUP DEPLOYER 5")
 
 	release := flag.String("release", "", "complete 2016 release directory for local packages")
+	android := flag.Bool("android", false, "stage the signed Mercury ARM64 APK and update feed")
+	apk := flag.String("apk", "", "signed APK path for -android (defaults to the sibling AndroidTools release)")
+	buildTools := flag.String("build-tools", "", "Android SDK build-tools directory for -android")
 	signed := flag.Bool("signed", false, "build the signed setup from staging without prompting")
 	keyFlag := flag.String("key", "", "path to the ECDSA P-256 PKCS#8 signing key (default $MERCURY_SIGNING_KEY or signing-key.pem)")
-
 	flag.Parse()
 
-	if flag.NArg() != 0 || *release != "" && (*signed || *keyFlag != "") {
+	if flag.NArg() != 0 || (*release != "" && (*signed || *keyFlag != "")) ||
+		(*android && (*release != "" || *signed || *keyFlag != "")) ||
+		(!*android && (*apk != "" || *buildTools != "")) {
 		flag.Usage()
 		os.Exit(2)
 	}
-
-	if !*signed && *keyFlag == "" {
-		if *release == "" {
-			fmt.Print("2016 release directory (Enter for signed staging): ")
-
-			var err error
-
-			*release, err = readReleasePath(os.Stdin)
-			if err != nil {
-				fmt.Println(err)
-				os.Exit(1)
-			}
+	plan := deployment{desktop: !*android, android: *android, release: *release}
+	if len(os.Args) == 1 {
+		var err error
+		plan, err = promptDeployment(os.Stdin, os.Stdout)
+		if err != nil {
+			fmt.Println("Could not read deployment choice:", err)
+			os.Exit(1)
 		}
-
-		if *release != "" {
-			root := "."
-
-			if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), "Deployer.exe") {
-				root = filepath.Dir(exe)
-			}
-
-			if err := deployLocal(*release, root); err != nil {
-				fmt.Println("Local deployment failed:", err)
-				os.Exit(1)
-			}
-
+		if !plan.desktop && !plan.android {
+			fmt.Println("Deployment cancelled.")
 			return
 		}
 	}
+	if plan.desktop {
+		if plan.release == "" {
+			deploySigned(resolveSigningKeyPath(*keyFlag))
+		} else if err := deployLocal(plan.release, deployerRoot()); err != nil {
+			fmt.Println("Local deployment failed:", err)
+			os.Exit(1)
+		}
+	}
+	if plan.android {
+		if err := deployAndroid(deployerRoot(), *apk, *buildTools); err != nil {
+			fmt.Println("Android deployment failed:", err)
+			os.Exit(1)
+		}
+	}
+	fmt.Println("Setup deployer completed successfully.")
+}
 
-	keyPath := resolveSigningKeyPath(*keyFlag)
-
+func deploySigned(keyPath string) {
 	key, err := loadSigningKey(keyPath)
 	if err != nil {
 		fmt.Println("Error loading signing key:", err)
@@ -630,5 +670,4 @@ func main() {
 	}
 
 	fmt.Println("Setup manifest signed and written.")
-	fmt.Println("Setup deployer completed successfully.")
 }

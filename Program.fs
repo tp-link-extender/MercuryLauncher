@@ -464,7 +464,7 @@ let extractTar (source: Stream) (destination: string) =
 
         entry <- reader.GetNextEntry()
 
-let untarClient basePath year v (archivePath: string) =
+let untarClient executable basePath year v (archivePath: string) =
     let path = versionPath basePath year v
     let installParent = yearPath basePath year
     let stagingDir = Path.Combine(installParent, $".version-{v}-{Path.GetRandomFileName()}")
@@ -476,8 +476,8 @@ let untarClient basePath year v (archivePath: string) =
                 Directory.Delete(directory, true)
         with _ -> ()
 
-    // each install is staged in full before it's moved into place, so a player executable there means the install is complete
-    let installed () = File.Exists(playerPath basePath year v)
+    // each install is staged in full before it's moved into place, so its executable being there means the install is complete
+    let installed () = File.Exists(executable basePath year v)
 
     try
         printfn $"Staging install for {path}"
@@ -945,14 +945,14 @@ let yes x a =
     x ()
     Ok a
 
-let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) (manifest: ManifestEntry) (d, p, year, v) =
+let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) executable (manifest: ManifestEntry) (d, p, year, v) =
     if d then
         Ok(p, year, v)
     else
         download client u (setupUrlFor year) "client" manifest.Version maxClientDownloadSize (fun archivePath ->
             verifyClient manifest archivePath
             >>= trigger u [ Indeterminate true; Text "Installing client..." ]
-            >>= untarClient p year v)
+            >>= untarClient executable p year v)
 
 let downloadAndInstallLauncher (client: HttpClient) (u: Event<Update list>) (manifest: SetupManifest) (d, p, year, v) =
     if d then
@@ -984,6 +984,20 @@ let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket year (p
         >>= trigger u [ Text $"Clearing old versions..." ]
         >>= clearOldVersions p year v
 
+let installVersion client (u: Event<Update list>) year executable (manifest: SetupManifest) =
+    getPath year manifest.Client.Version
+    >>= log
+    >>= trigger u [ Text "Getting client..." ]
+    >>= ensurePath executable
+    >>= log
+    >>= trigger u [ Text "Downloading client..." ]
+    >>= downloadAndInstallClient client u executable manifest.Client
+    >>= ensurePath launcherPath
+    >>= log
+    >>= trigger u [ Text "Downloading launcher..." ]
+    >>= downloadAndInstallLauncher client u manifest
+    >>= log
+
 let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     u.Trigger [ Text $"Connecting to {name}..."; Indeterminate false ]
 
@@ -992,27 +1006,15 @@ let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     let result =
         requestManifest client year
         >>= log
-        >>= fun manifest ->
-            getPath year manifest.Client.Version
-            >>= log
-            >>= trigger u [ Text "Getting client..." ]
-            >>= ensurePath playerPath
-            >>= log
-            >>= trigger u [ Text "Downloading client..." ]
-            >>= downloadAndInstallClient client u manifest.Client
-            >>= ensurePath launcherPath
-            >>= log
-            >>= trigger u [ Text "Downloading launcher..." ]
-            >>= downloadAndInstallLauncher client u manifest
-            >>= log
-            >>= yes (fun () -> log "register time" |> ignore)
-            >>= trigger u [ Text "Registering protocol..." ]
-            >>= (if Environment.OSVersion.Platform = PlatformID.Win32NT then
-                     registerURIWindows
-                 else
-                     registerURILinux)
-            >>= yes (fun () -> log "registered" |> ignore)
-            >>= launchAndComplete c u ticket year
+        >>= installVersion client u year playerPath
+        >>= yes (fun () -> log "register time" |> ignore)
+        >>= trigger u [ Text "Registering protocol..." ]
+        >>= (if Environment.OSVersion.Platform = PlatformID.Win32NT then
+                 registerURIWindows
+             else
+                 registerURILinux)
+        >>= yes (fun () -> log "registered" |> ignore)
+        >>= launchAndComplete c u ticket year
 
     match result with
     | Ok _ ->
@@ -1023,8 +1025,16 @@ let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     printfn "done"
 
 let startApp xfn =
+    // nothing awaits this once the window starts it, so an exception that got out would end the process without showing the user anything
+    let run (c: Event<Control>) (u: Event<Update list>) =
+        try
+            xfn c u
+        with e ->
+            eprintfn $"{e}"
+            handleError c (UnexpectedError e)
+
     AppBuilder
-        .Configure(fun () -> App xfn)
+        .Configure(fun () -> App run)
         .UsePlatformDetect()
         .UseSkia()
         .UseHarfBuzz()
@@ -1076,13 +1086,8 @@ let launcherMain args =
                 Environment.Exit 1
                 "", Version.Client2013
 
-    // start app as a thread. nothing awaits it, so an exception that got out would end the process without showing the user anything
-    startApp (fun c u ->
-        try
-            init ticket version c u
-        with e ->
-            eprintfn $"{e}"
-            handleError c (UnexpectedError e))
+    // start app as a thread
+    startApp (init ticket version)
 
 // the install folder the launcher puts each year's clients in
 let installBase () = Path.Combine(appData (), name)
@@ -1098,7 +1103,50 @@ let installedVersionFolder year =
     else
         None
 
-// starts an installed executable (the Studio or the client) directly, without the launcher window, waits for it to close, and returns its exit code
+// Mariner sets this when a Studio opened directly hands over to the launcher, and the launcher sets it on the Studio it starts so that one doesn't hand over again
+let studioMarker = "MERCURY_STUDIO_LAUNCHED"
+
+let startStudio (args: string array) exe =
+    if Environment.OSVersion.Platform = PlatformID.Win32NT then
+        try
+            let info = ProcessStartInfo(FileName = exe, UseShellExecute = false)
+            info.Environment[studioMarker] <- "1"
+            args |> Array.iter info.ArgumentList.Add
+            Ok(Process.Start info)
+        with e -> Error(FailedToLaunch e)
+    else
+        try
+            Ok(startProcessUmu exe args)
+        with e -> Error(FailedToLaunchUmu e)
+
+let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
+    u.Trigger [ Text "Checking for Studio updates..."; Indeterminate true ]
+    use check = new HttpClient(Timeout = TimeSpan.FromSeconds 10.)
+    let result =
+        match requestManifest check year with
+        | Ok manifest ->
+            use client = new HttpClient()
+            installVersion client u year studioPath manifest
+            >>= fun (p, y, v) -> startStudio args (studioPath p y v)
+        | Error (FailedToConnect _ | ManifestFailedToGet _ as failure) ->
+            // Only fall back for availability failures, never failed verification.
+            match installedVersionFolder year with
+            | Some folder ->
+                let exe = Path.Combine(folder, $"{name}StudioBeta.exe")
+                if File.Exists exe then startStudio args exe else Error failure
+            | None -> Error failure
+        | Error failure -> Error failure
+
+    match result with
+    | Ok studio when String.IsNullOrEmpty(Environment.GetEnvironmentVariable studioMarker) ->
+        // started from the command line, so stay in the foreground until it closes, otherwise the shell takes the terminal back while Wine is still printing to it
+        c.Trigger Hide
+        studio.WaitForExit()
+        Environment.Exit studio.ExitCode
+    | Ok _ -> c.Trigger Shutdown
+    | Error failure -> handleError c failure
+
+// starts the installed client directly, without the launcher window or an update check, waits for it to close, and returns its exit code
 let runInstalled (exeName: string) year (args: string array) =
     match installedVersionFolder year with
     | None ->
@@ -1132,13 +1180,13 @@ let commandYear (args: string array) =
     | Some "2016" -> Client2016, Array.tail args
     | _ -> Client2013, args
 
-// `mercurylauncher studio [2013|2016] [args]` and `mercurylauncher client [2013|2016] [args]` start an installed Studio or client
+// `mercurylauncher studio [2013|2016] [args]` updates and starts Studio, and `mercurylauncher client [2013|2016] [args]` starts an installed client
 [<EntryPoint; STAThread>]
 let main args =
     match args |> Array.tryHead with
     | Some "studio" ->
         let year, rest = commandYear (Array.tail args)
-        exit (runInstalled "StudioBeta.exe" year rest)
+        startApp (initStudio year rest)
     | Some "client" ->
         let year, rest = commandYear (Array.tail args)
         exit (runInstalled "PlayerBeta.exe" year rest)
