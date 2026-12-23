@@ -8,9 +8,10 @@ set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 mkdir -p out
 
-# Built from a copy, so the container leaves bin and obj here alone.
+# Built from a copy, so the container leaves bin and obj here alone. The build runs code from NuGet packages with network access, so an empty Deployer directory is mounted over the real one, which holds the setup signing key.
 podman run --rm \
 	-v "$PWD:/src:ro" \
+	--mount type=tmpfs,destination=/src/Deployer,notmpcopyup \
 	-v "$PWD/out:/out" \
 	-v mercury-launcher-nuget:/root/.nuget/packages \
 	mcr.microsoft.com/dotnet/sdk:10.0 sh -c '
