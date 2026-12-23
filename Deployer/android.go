@@ -171,5 +171,5 @@ func publishAndroid(dir, pending string, release androidRelease) error {
 	if err := os.Rename(pending, filepath.Join(dir, release.File)); err != nil {
 		return err
 	}
-	return writeManifestFile(dir, "version.json", feed)
+	return writeFileAtomic(dir, "version.json", feed)
 }

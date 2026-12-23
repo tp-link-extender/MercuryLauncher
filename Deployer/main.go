@@ -393,13 +393,14 @@ func writeManifest(outputDir string, years map[string]map[string]ManifestEntry, 
 		return err
 	}
 
-	return writeManifestFile(outputDir, "manifest.json", data)
+	return writeFileAtomic(outputDir, "manifest.json", data)
 }
 
-func writeManifestFile(outputDir, filename string, data []byte) error {
-	temp, err := os.CreateTemp(outputDir, ".manifest-*")
+// writeFileAtomic replaces a file in one step, so it's never served half-written
+func writeFileAtomic(dir, filename string, data []byte) error {
+	temp, err := os.CreateTemp(dir, "."+filename+"-*")
 	if err != nil {
-		return fmt.Errorf("create temporary manifest file: %w", err)
+		return fmt.Errorf("create temporary file for %s: %w", filename, err)
 	}
 
 	tempPath := temp.Name()
@@ -408,39 +409,23 @@ func writeManifestFile(outputDir, filename string, data []byte) error {
 
 	if _, err := temp.Write(data); err != nil {
 		temp.Close()
-		return fmt.Errorf("write manifest file: %w", err)
+		return fmt.Errorf("write %s: %w", filename, err)
 	}
 
 	if err := temp.Chmod(0o644); err != nil {
 		temp.Close()
-		return fmt.Errorf("set manifest file permissions: %w", err)
+		return fmt.Errorf("set permissions of %s: %w", filename, err)
 	}
 
 	if err := temp.Close(); err != nil {
-		return fmt.Errorf("close manifest file: %w", err)
+		return fmt.Errorf("close %s: %w", filename, err)
 	}
 
-	if err := os.Rename(tempPath, filepath.Join(outputDir, filename)); err != nil {
-		return fmt.Errorf("replace manifest file: %w", err)
+	if err := os.Rename(tempPath, filepath.Join(dir, filename)); err != nil {
+		return fmt.Errorf("replace %s: %w", filename, err)
 	}
 
 	return nil
-}
-
-func writeStagingDir(hash string, o *bytes.Buffer, output string) (err error) {
-	// write to output file
-	outputFile, err := os.Create(output + "/" + hash)
-	if err != nil {
-		return fmt.Errorf("error creating output file: %w", err)
-	}
-
-	defer outputFile.Close()
-
-	if _, err = io.Copy(outputFile, o); err != nil {
-		return fmt.Errorf("error writing to output file: %w", err)
-	}
-
-	return
 }
 
 func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error) {
@@ -456,38 +441,14 @@ func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error)
 	}
 	start := time.Now()
 
-	if err := writeStagingDir(id, bytes.NewBuffer(archive), outputDir); err != nil {
-		return ManifestEntry{}, fmt.Errorf("error compressing staging files: %w", err)
+	if err := writeFileAtomic(outputDir, id, archive); err != nil {
+		return ManifestEntry{}, fmt.Errorf("error writing client archive: %w", err)
 	}
 
-	fmt.Printf("Staging files written to output directory in %s\n", time.Since(start))
+	fmt.Printf("Client archive written to output directory in %s\n", time.Since(start))
 
-	// create or overwrite the version file in the output directory atomically
-	versionTmp, err := os.CreateTemp(outputDir, ".version-*")
-	if err != nil {
-		return ManifestEntry{}, fmt.Errorf("error creating temporary version file: %w", err)
-	}
-
-	versionTmpPath := versionTmp.Name()
-
-	defer os.Remove(versionTmpPath)
-
-	if _, err := versionTmp.WriteString(id); err != nil {
-		versionTmp.Close()
-		return ManifestEntry{}, fmt.Errorf("error writing to version file: %w", err)
-	}
-
-	if err := versionTmp.Chmod(0o644); err != nil {
-		versionTmp.Close()
-		return ManifestEntry{}, fmt.Errorf("error setting version file permissions: %w", err)
-	}
-
-	if err := versionTmp.Close(); err != nil {
-		return ManifestEntry{}, fmt.Errorf("error closing version file: %w", err)
-	}
-
-	if err := os.Rename(versionTmpPath, outputDir+"/version"); err != nil {
-		return ManifestEntry{}, fmt.Errorf("error replacing version file: %w", err)
+	if err := writeFileAtomic(outputDir, "version", []byte(id)); err != nil {
+		return ManifestEntry{}, fmt.Errorf("error writing version file: %w", err)
 	}
 
 	fmt.Println("Version file created with ID", id)
@@ -616,7 +577,10 @@ func main() {
 	}
 	if plan.desktop {
 		if plan.release == "" {
-			deploySigned(resolveSigningKeyPath(*keyFlag))
+			if err := deploySigned(resolveSigningKeyPath(*keyFlag)); err != nil {
+				fmt.Println("Signed deployment failed:", err)
+				os.Exit(1)
+			}
 		} else if err := deployLocal(plan.release, deployerRoot()); err != nil {
 			fmt.Println("Local deployment failed:", err)
 			os.Exit(1)
@@ -631,33 +595,24 @@ func main() {
 	fmt.Println("Setup deployer completed successfully.")
 }
 
-func deploySigned(keyPath string) {
+func deploySigned(keyPath string) error {
 	key, err := loadSigningKey(keyPath)
 	if err != nil {
-		fmt.Println("Error loading signing key:", err)
-		os.Exit(1)
+		return fmt.Errorf("loading signing key: %w", err)
 	}
 
 	if err := os.Mkdir(output, 0o755); err != nil && !os.IsExist(err) {
-		fmt.Println("Error creating output directory:", err)
-		os.Exit(1)
+		return fmt.Errorf("creating output directory: %w", err)
 	}
 
 	// a single launcher build serves both client years, so it is copied once to the setup root rather than into each year's directory
-	for launcherName, path := range launchers {
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			fmt.Printf("Launcher %s not found at %s. Please ensure all launchers are present.\n", launcherName, path)
-			os.Exit(1)
-		}
-	}
-
+	launcherData := map[string][]byte{}
 	launcherEntries := map[string]LauncherEntry{}
 
 	for launcherName, path := range launchers {
-		launcherData, err := os.ReadFile(path)
+		data, err := os.ReadFile(path)
 		if err != nil {
-			fmt.Printf("Error reading launcher %s: %v\n", launcherName, err)
-			os.Exit(1)
+			return fmt.Errorf("reading launcher %s, please ensure all launchers are present: %w", launcherName, err)
 		}
 
 		platform := "linux-x64"
@@ -666,30 +621,12 @@ func deploySigned(keyPath string) {
 			platform = "win-x64"
 		}
 
-		sum := sha3.Sum256(launcherData)
+		sum := sha3.Sum256(data)
+		launcherData[launcherName] = data
 		launcherEntries[platform] = LauncherEntry{
-			Size: int64(len(launcherData)),
+			Size: int64(len(data)),
 			Hash: hex.EncodeToString(sum[:]),
 		}
-
-		// copy launcher to output directory
-		outputLauncherFile, err := os.Create(output + "/" + launcherName)
-		if err != nil {
-			fmt.Printf("Error creating output launcher file %s: %v\n", launcherName, err)
-			os.Exit(1)
-		}
-
-		if _, err := outputLauncherFile.Write(launcherData); err != nil {
-			fmt.Printf("Error writing to output launcher file %s: %v\n", launcherName, err)
-			os.Exit(1)
-		}
-
-		if err := outputLauncherFile.Close(); err != nil {
-			fmt.Printf("Error closing output launcher file %s: %v\n", launcherName, err)
-			os.Exit(1)
-		}
-
-		fmt.Printf("Launcher %s copied to output directory.\n", launcherName)
 	}
 
 	// each year and platform gets its own merged staging directory and output directory, so the Launcher can fetch per-platform clients from setup.<domain>/<year>/<platform>/...
@@ -716,14 +653,23 @@ func deploySigned(keyPath string) {
 	}
 
 	if failed {
-		fmt.Println("Setup deployer finished with errors.")
-		os.Exit(1)
+		return errors.New("not every client could be deployed")
+	}
+
+	// launchers keep the same names between deployments, so only replace them once the manifest which describes them is about to be. The launchers from a failed deployment wouldn't match the manifest still being served, and every new install would be refused
+	for launcherName, data := range launcherData {
+		if err := writeFileAtomic(output, launcherName, data); err != nil {
+			return fmt.Errorf("copying launcher %s: %w", launcherName, err)
+		}
+
+		fmt.Printf("Launcher %s copied to output directory.\n", launcherName)
 	}
 
 	if err := writeManifest(output, years, launcherEntries, key); err != nil {
-		fmt.Printf("Error writing manifest: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("writing manifest: %w", err)
 	}
 
 	fmt.Println("Setup manifest signed and written.")
+
+	return nil
 }
