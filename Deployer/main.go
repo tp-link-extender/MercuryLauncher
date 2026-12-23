@@ -23,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,52 +32,52 @@ import (
 
 type (
 	LauncherEntry struct {
-		Size int64  `json:"size"`
+		Size int64 `json:"size"`
 		Hash string `json:"hash"`
 	}
 
 	Manifest struct {
-		Payload   string `json:"payload"`
+		Payload string `json:"payload"`
 		Signature string `json:"signature"`
 	}
 
 	ManifestEntry struct {
 		Version string `json:"version"`
-		Size    int64  `json:"size"`
-		Hash    string `json:"hash"`
+		Size int64 `json:"size"`
+		Hash string `json:"hash"`
 	}
 
 	ManifestPayload struct {
-		Algorithm string                              `json:"algorithm"`
-		Years     map[string]map[string]ManifestEntry `json:"years"`
-		Launchers map[string]LauncherEntry            `json:"launchers"`
+		Algorithm string `json:"algorithm"`
+		Years map[string]map[string]ManifestEntry `json:"years"`
+		Launchers map[string]LauncherEntry `json:"launchers"`
 	}
 )
 
 const (
-	algorithm         = "sha3-256"
+	algorithm = "sha3-256"
 	defaultSigningKey = "signing-key.pem"
-	name              = "Mercury"
-	output            = "./setup"
-	staging           = "./staging"
-	stagingD          = staging + "/%s"
+	name = "Mercury"
+	output = "./setup"
+	staging = "./staging"
+	stagingD = staging + "/%s"
 )
 
 var (
 	launchers = map[string]string{
 		name + "Launcher_win-x64.exe": "./launchers/" + name + "Launcher.exe",
-		name + "Launcher_linux-x64":   "./launchers/" + name + "Launcher",
+		name + "Launcher_linux-x64": "./launchers/" + name + "Launcher",
 	}
 
 	// client archives are built per platform, so each platform downloads only its own runtime files; the base staging directory is shared and the platform staging directory (staging/<year>-<platform>) is overlaid on it
 	platforms = []string{"win-x64", "linux-x64"}
-	encoding  = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
+	encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
 )
 
 func buildManifest(years map[string]map[string]ManifestEntry, launchers map[string]LauncherEntry, key *ecdsa.PrivateKey) ([]byte, error) {
 	payload := ManifestPayload{
 		Algorithm: algorithm,
-		Years:     years,
+		Years: years,
 		Launchers: launchers,
 	}
 
@@ -93,7 +94,7 @@ func buildManifest(years map[string]map[string]ManifestEntry, launchers map[stri
 	}
 
 	manifest := Manifest{
-		Payload:   base64.StdEncoding.EncodeToString(payloadBytes),
+		Payload: base64.StdEncoding.EncodeToString(payloadBytes),
 		Signature: base64.StdEncoding.EncodeToString(signature),
 	}
 
@@ -135,11 +136,60 @@ func clearVersionArchives(dir string) error {
 	return nil
 }
 
+// addTree writes a directory's files and folders to a tar archive. Unlike tar.Writer.AddFS, it leaves out the user and group names and IDs of whoever runs the Deployer, since the archives are public
+func addTree(w *tar.Writer, dir string) error {
+	fsys := os.DirFS(dir)
+
+	return fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == "." {
+			return err
+		}
+
+		if !entry.IsDir() && !entry.Type().IsRegular() {
+			return fmt.Errorf("unsupported file type at %s", filepath.Join(dir, path))
+		}
+
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+
+		header, err := tar.FileInfoHeader(info, "")
+		if err != nil {
+			return err
+		}
+
+		header.Name = path
+		header.Uid, header.Gid = 0, 0
+		header.Uname, header.Gname = "", ""
+
+		if entry.IsDir() {
+			header.Name += "/"
+			return w.WriteHeader(header)
+		}
+
+		if err := w.WriteHeader(header); err != nil {
+			return err
+		}
+
+		file, err := fsys.Open(path)
+		if err != nil {
+			return err
+		}
+
+		defer file.Close()
+
+		_, err = io.Copy(w, file)
+
+		return err
+	})
+}
+
 func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) {
 	gz, _ := gzip.NewWriterLevel(o, gzip.BestCompression)
 	w := tar.NewWriter(gz)
 
-	if err = w.AddFS(os.DirFS(staging)); err != nil {
+	if err = addTree(w, staging); err != nil {
 		return
 	}
 
@@ -395,8 +445,8 @@ func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error)
 	sum := sha3.Sum256(archive)
 	entry := ManifestEntry{
 		Version: id,
-		Size:    int64(len(archive)),
-		Hash:    hex.EncodeToString(sum[:]),
+		Size: int64(len(archive)),
+		Hash: hex.EncodeToString(sum[:]),
 	}
 	start := time.Now()
 
