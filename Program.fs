@@ -902,12 +902,18 @@ let handleError (c: Event<Control>) =
                 Details: {ex.Message}"
         )
     | FailedToLaunchUmu ex ->
+        // umu-run is only involved when it's been asked for
+        let advice =
+            if Environment.GetEnvironmentVariable "MERCURY_LAUNCH_MODE" = "umu" then
+                "Make sure you have umu-run installed and configured correctly.\n\n\
+                https://github.com/Open-Wine-Components/umu-launcher"
+            else
+                "Make sure you have a version of Proton installed in Steam's compatibilitytools.d folder."
+
         c.Trigger(
             ErrorMessage
                 $"Failed to launch {name}.\n\
-                Make sure you have umu-run installed and configured correctly.\n\
-                \n\
-                https://github.com/Open-Wine-Components/umu-launcher\n\
+                {advice}\n\
                 \n\
                 Details: {ex.Message}"
         )
