@@ -171,13 +171,43 @@ let clearOldVersions (p: string) year v () =
     else
         Error ClientNotFound
 
+// Windows won't replace or delete a running program, but it will rename one, so a launcher in use is moved aside under this suffix and removed by a later run
+let replacedLauncherSuffix = ".old"
+
+let removeReplacedLaunchers (path: string) =
+    try
+        for old in Directory.GetFiles(Path.GetDirectoryName path, $".{Path.GetFileName path}.*{replacedLauncherSuffix}") do
+            try File.Delete old with _ -> ()
+    with _ -> ()
+
+let replaceLauncher (tempPath: string) (path: string) =
+    try
+        File.Move(tempPath, path, true)
+    with _ when File.Exists path ->
+        let oldPath = Path.Combine(Path.GetDirectoryName path, $".{Path.GetFileName path}.{Path.GetRandomFileName()}{replacedLauncherSuffix}")
+        File.Move(path, oldPath)
+
+        try
+            File.Move(tempPath, path)
+        with _ ->
+            // the URL handler points at this path, so never leave it empty
+            if not (File.Exists path) then
+                File.Move(oldPath, path)
+
+            reraise()
+
 let saveLauncher (p, year, v) (sourcePath: string) =
     let path = launcherPath p year v
     let tempPath = Path.Combine(Path.GetDirectoryName path, $".{Path.GetFileName path}.{Path.GetRandomFileName()}")
 
     try
         File.Copy(sourcePath, tempPath)
-        File.Move(tempPath, path, true)
+
+        // Studio runs don't register the URL handler, which is what otherwise makes the launcher executable
+        if not (OperatingSystem.IsWindows()) then
+            File.SetUnixFileMode(tempPath, enum<UnixFileMode> 0o755)
+
+        replaceLauncher tempPath path
         Ok(p, year, v)
     with e ->
         try File.Delete tempPath with _ -> ()
@@ -192,14 +222,30 @@ let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) execut
             >>= trigger u [ Indeterminate true; Text "Installing client..." ]
             >>= untarClient executable p year v)
 
-let downloadAndInstallLauncher (client: HttpClient) (u: Event<Update list>) (manifest: SetupManifest) (d, p, year, v) =
-    if d then
+// Installs the launcher the manifest describes, replacing an older one. The new one is used from the next run onwards.
+let installLauncher (client: HttpClient) (u: Event<Update list>) (manifest: SetupManifest) (p, year, v) =
+    let path = launcherPath p year v
+    removeReplacedLaunchers path
+
+    let exists = File.Exists path
+
+    if exists && (verifyLauncher manifest.Launcher path).IsOk then
         Ok(p, year, v)
     else
-        download client u setupUrl "launcher" (launcherFilename ()) maxLauncherDownloadSize (fun downloadPath ->
-            verifyLauncher manifest.Launcher downloadPath
-            >>= trigger u [ Text "Installing launcher..." ]
-            >>= saveLauncher (p, year, v))
+        u.Trigger [ Text "Downloading launcher..." ]
+
+        let installed =
+            download client u setupUrl "launcher" (launcherFilename ()) maxLauncherDownloadSize (fun downloadPath ->
+                verifyLauncher manifest.Launcher downloadPath
+                >>= trigger u [ Text "Installing launcher..." ]
+                >>= saveLauncher (p, year, v))
+
+        match installed with
+        | Error e when exists && File.Exists path ->
+            // the launcher that's already there still works, so a failed update shouldn't stop anyone playing
+            eprintfn $"Could not update the launcher: {e}"
+            Ok(p, year, v)
+        | result -> result
 
 let installVersion client (u: Event<Update list>) year executable (manifest: SetupManifest) =
     getPath year manifest.Client.Version
@@ -209,10 +255,7 @@ let installVersion client (u: Event<Update list>) year executable (manifest: Set
     >>= log
     >>= trigger u [ Text "Downloading client..." ]
     >>= downloadAndInstallClient client u executable manifest.Client
-    >>= ensurePath launcherPath
-    >>= log
-    >>= trigger u [ Text "Downloading launcher..." ]
-    >>= downloadAndInstallLauncher client u manifest
+    >>= installLauncher client u manifest
     >>= log
 
 // the install folder the launcher puts each year's clients in
