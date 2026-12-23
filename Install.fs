@@ -11,45 +11,29 @@ open System.Net.Http
 open Types
 open Window
 
-let verifyClient (manifest: ManifestEntry) (path: string) =
+let verifyDownload thing (mismatch: string -> ErrorType) (expectedSize: int64) (expectedHash: string) (path: string) =
     try
         let size = FileInfo(path).Length
 
-        if size <> manifest.Size then
-            Error(ClientMismatch $"The downloaded client archive is {size} bytes, but the manifest specifies {manifest.Size} bytes.")
+        if size <> expectedSize then
+            Error(mismatch $"The downloaded {thing} is {size} bytes, but the manifest specifies {expectedSize} bytes.")
         else
             let hash: byte array =
                 use stream = File.OpenRead path
                 Sha3.sha3_256_stream stream
 
-            let hashString = Convert.ToHexString(hash).ToLowerInvariant()
-
-            if hashString = manifest.Hash then
+            if Convert.ToHexString(hash).ToLowerInvariant() = expectedHash then
                 Ok path
             else
-                Error(ClientMismatch "The downloaded client archive does not match the SHA3-256 hash in the manifest.")
+                Error(mismatch $"The downloaded {thing} does not match the SHA3-256 hash in the manifest.")
     with e ->
-        Error(FailedToDownload("client", e))
+        Error(FailedToDownload(thing, e))
 
-let verifyLauncher (entry: LauncherEntry) (path: string) =
-    try
-        let size = FileInfo(path).Length
+let verifyClient (manifest: ManifestEntry) =
+    verifyDownload "client" ClientMismatch manifest.Size manifest.Hash
 
-        if size <> entry.Size then
-            Error(LauncherMismatch $"The downloaded launcher is {size} bytes, but the manifest specifies {entry.Size} bytes.")
-        else
-            let hash: byte array =
-                use stream = File.OpenRead path
-                Sha3.sha3_256_stream stream
-
-            let hashString = Convert.ToHexString(hash).ToLowerInvariant()
-
-            if hashString = entry.Hash then
-                Ok path
-            else
-                Error(LauncherMismatch "The downloaded launcher does not match the SHA3-256 hash in the manifest.")
-    with e ->
-        Error(FailedToDownload("launcher", e))
+let verifyLauncher (entry: LauncherEntry) =
+    verifyDownload "launcher" LauncherMismatch entry.Size entry.Hash
 
 let writeTarFile (entry: TarEntry) (target: string) =
     use output = File.Create target
