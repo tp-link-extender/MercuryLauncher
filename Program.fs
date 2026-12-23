@@ -708,24 +708,25 @@ let runRegistrationCommand fileName (args: string array) =
 
 let chmodExec execPath = runRegistrationCommand "chmod" [| "+x"; execPath |]
 
+// Quote a path for a desktop file's Exec key. The quoting rules apply after the ones for every string value, where a backslash is written as 2, so each backslash the quoting adds has to be doubled as well.
 let escapeDesktopExecArg (value: string) =
     let sb = Text.StringBuilder()
 
     for c in value do
         match c with
-        | '\\' | '"' | '`' | '$' -> sb.Append('\\').Append(c) |> ignore
+        | '\\' -> sb.Append(@"\\\\") |> ignore
+        | '"' | '`' | '$' -> sb.Append(@"\\").Append(c) |> ignore
         | '%' -> sb.Append("%%") |> ignore
         | _ -> sb.Append(c) |> ignore
 
     sb.ToString()
 
 let registerURILinux (p, year, v) =
-    // let applicationsDir =
-    //     Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData, "share/applications")
+    // $XDG_DATA_HOME, or ~/.local/share when it's not set; desktop files anywhere else are never found. Without DoNotVerify this is empty when the folder doesn't exist yet.
+    let dataHome =
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify)
 
-    let home = Environment.GetFolderPath Environment.SpecialFolder.UserProfile
-
-    let applicationsDir = System.IO.Path.Combine(home, ".local/share/applications")
+    let applicationsDir = Path.Combine(dataHome, "applications")
 
     printfn "%s" applicationsDir
 
