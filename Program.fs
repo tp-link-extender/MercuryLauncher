@@ -34,6 +34,7 @@ type ErrorType =
     | FailedToLaunch of exn
     | FailedToLaunchUmu of exn
     | FailedToRegister of exn
+    | UnexpectedError of exn
 
 type Version =
     | Client2013
@@ -922,6 +923,13 @@ let handleError (c: Event<Control>) =
                 \n\
                 Details: {ex.Message}"
         )
+    | UnexpectedError ex ->
+        c.Trigger(
+            ErrorMessage
+                $"Something went wrong while starting {name}.\n\
+                \n\
+                Details: {ex.Message}"
+        )
 
 let trigger (u: Event<Update list>) updates d =
     u.Trigger updates
@@ -1074,8 +1082,13 @@ let launcherMain args =
                 Environment.Exit 1
                 "", Version.Client2013
 
-    // start app as a thread
-    startApp (init ticket version)
+    // start app as a thread. nothing awaits it, so an exception that got out would end the process without showing the user anything
+    startApp (fun c u ->
+        try
+            init ticket version c u
+        with e ->
+            eprintfn $"{e}"
+            handleError c (UnexpectedError e))
 
 // the install folder the launcher puts each year's clients in
 let installBase () = Path.Combine(appData (), name)
