@@ -12,6 +12,7 @@ open System.Net.Http
 open System
 open System.Security.Cryptography
 open System.Text.Json
+open System.Threading
 open Window
 open Microsoft.Win32
 
@@ -153,10 +154,22 @@ let downloadBuffer = 8192
 let maxClientDownloadSize = 2L * 1024L * 1024L * 1024L
 let maxLauncherDownloadSize = 512L * 1024L * 1024L
 
+// HttpClient's own timeout stops at the response headers, so a server that goes quiet partway through the body would otherwise be waited on forever
+let stallTimeout = TimeSpan.FromSeconds 60.
+
 let copyWithLimit (source: Stream) (destination: Stream) maxSize thing (onProgress: int64 -> unit) =
     let buffer = Array.zeroCreate<byte> downloadBuffer
+
+    let readBlock () =
+        use timeout = new CancellationTokenSource(stallTimeout)
+
+        try
+            source.ReadAsync(buffer, 0, buffer.Length, timeout.Token).GetAwaiter().GetResult()
+        with :? OperationCanceledException ->
+            raise (TimeoutException $"The {thing} download stopped responding.")
+
     let mutable total = 0L
-    let mutable bytesRead = source.Read(buffer, 0, buffer.Length)
+    let mutable bytesRead = readBlock ()
 
     while bytesRead > 0 do
         total <- total + int64 bytesRead
@@ -166,7 +179,7 @@ let copyWithLimit (source: Stream) (destination: Stream) maxSize thing (onProgre
 
         destination.Write(buffer, 0, bytesRead)
         onProgress total
-        bytesRead <- source.Read(buffer, 0, buffer.Length)
+        bytesRead <- readBlock ()
 
 let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thing path maxSize (consume: string -> Result<'a, ErrorType>) : Result<'a, ErrorType> =
     let tempPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
