@@ -68,3 +68,32 @@ func TestArchiveLeavesOutOwner(t *testing.T) {
 		t.Errorf("unexpected archive contents %v with modes %v", got, modes)
 	}
 }
+
+func TestOverlayReplacesFileAndMode(t *testing.T) {
+	base, overlay := t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(base, "helper"), "base", 0o444)
+	writeTestFile(t, filepath.Join(overlay, "helper"), "overlay", 0o755)
+
+	merged, err := assembleStaging(base, overlay)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer os.RemoveAll(merged)
+
+	path := filepath.Join(merged, "helper")
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(data) != "overlay" || info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("got %q with mode %o", data, info.Mode().Perm())
+	}
+}

@@ -254,7 +254,13 @@ func copyTree(dst, src string) error {
 			return err
 		}
 
-		out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, targetInfo.Mode().Perm())
+		// opening a file that's already there would keep its old mode, so an overlay's executable could lose its execute bit
+		if err := os.Remove(targetPath); err != nil && !os.IsNotExist(err) {
+			in.Close()
+			return err
+		}
+
+		out, err := os.OpenFile(targetPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, targetInfo.Mode().Perm())
 		if err != nil {
 			in.Close()
 			return err
