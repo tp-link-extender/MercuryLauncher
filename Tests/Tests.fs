@@ -1,11 +1,12 @@
 module Tests
 
 open Cleanup
+open Files
 open Install
-open Launch
 open Paths
 open Proton
 open Register
+open SelfUpdate
 open System
 open System.Diagnostics
 open System.Formats.Tar

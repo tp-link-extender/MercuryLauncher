@@ -20,7 +20,7 @@ type ErrorType =
     | LauncherMismatch of string
     | ClientNotFound
     | FailedToLaunch of exn
-    | FailedToLaunchUmu of exn
+    | FailedToLaunchWine of exn
     | FailedToRegister of exn
     | UnexpectedError of exn
 

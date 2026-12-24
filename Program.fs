@@ -15,6 +15,7 @@ open System.IO
 open System.Net.Http
 open Types
 open Window
+open Wine
 
 let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket install =
     if ticket = "" then
@@ -137,20 +138,8 @@ let launcherMain args =
 // Mariner sets this when a Studio opened directly hands over to the launcher, and the launcher sets it on the Studio it starts so that one doesn't hand over again
 let studioMarker = "MERCURY_STUDIO_LAUNCHED"
 
-let startStudio (args: string array) exe =
-    if Environment.OSVersion.Platform = PlatformID.Win32NT then
-        try
-            let info = ProcessStartInfo(FileName = exe, UseShellExecute = false)
-            info.Environment[studioMarker] <- "1"
-            args |> Array.iter info.ArgumentList.Add
-            Ok(Process.Start info)
-        with e ->
-            Error(FailedToLaunch e)
-    else
-        try
-            Ok(startProcessUmu exe args)
-        with e ->
-            Error(FailedToLaunchUmu e)
+let startStudio args exe =
+    startProgram [ studioMarker, "1" ] exe args
 
 let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
     u.Trigger [ Text "Checking for Studio updates..."; Indeterminate true ]
@@ -210,15 +199,15 @@ let runInstalled (exeName: string) year (args: string array) =
                     eprintfn $"{errorMessage error}"
                     1
                 | Ok() ->
-                    use proc =
-                        if Environment.OSVersion.Platform = PlatformID.Win32NT then
-                            startProcess exe args
-                        else
-                            startProcessUmu exe args
-
-                    // stay in the foreground until it closes, otherwise the shell takes the terminal back while Wine is still printing to it
-                    proc.WaitForExit()
-                    proc.ExitCode
+                    match startProgram [] exe args with
+                    | Error error ->
+                        eprintfn $"{errorMessage error}"
+                        1
+                    | Ok proc ->
+                        use proc = proc
+                        // stay in the foreground until it closes, otherwise the shell takes the terminal back while Wine is still printing to it
+                        proc.WaitForExit()
+                        proc.ExitCode
             with e ->
                 eprintfn $"Failed to start {exe}: {e.Message}"
                 1

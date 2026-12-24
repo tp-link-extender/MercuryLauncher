@@ -1,102 +1,21 @@
 module Install
 
+open Archive
 open Config
 open Download
+open Files
 open Paths
+open SelfUpdate
 open System
-open System.Formats.Tar
 open System.IO
 open System.IO.Compression
 open System.Net.Http
-open System.Threading
 open Types
+open Verify
 open Window
-
-let verifyDownload thing (mismatch: string -> ErrorType) (expectedSize: int64) (expectedHash: string) (path: string) =
-    try
-        let size = FileInfo(path).Length
-
-        if size <> expectedSize then
-            Error(mismatch $"The downloaded {thing} is {size} bytes, but the manifest specifies {expectedSize} bytes.")
-        else
-            let hash: byte array =
-                use stream = File.OpenRead path
-                Sha3.sha3_256_stream stream
-
-            if Convert.ToHexString(hash).ToLowerInvariant() = expectedHash then
-                Ok path
-            else
-                Error(mismatch $"The downloaded {thing} does not match the SHA3-256 hash in the manifest.")
-    with e ->
-        Error(FailedToDownload(thing, e))
 
 let verifyClient (manifest: ManifestEntry) =
     verifyDownload "client" ClientMismatch manifest.Size manifest.Hash
-
-let verifyLauncher (entry: LauncherEntry) =
-    verifyDownload "launcher" LauncherMismatch entry.Size entry.Hash
-
-let writeTarFile (entry: TarEntry) (target: string) =
-    use output = File.Create target
-
-    if not (isNull entry.DataStream) then
-        entry.DataStream.CopyTo output
-
-    // Keep the archive's permissions, such as the execute bit on the Linux CEF helper. Windows has no Unix modes, and SetUnixFileMode throws there.
-    if not (OperatingSystem.IsWindows()) then
-        File.SetUnixFileMode(target, entry.Mode)
-
-let extractTar (source: Stream) (destination: string) =
-    let root =
-        Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-
-    let rootPrefix = root + string Path.DirectorySeparatorChar
-
-    let resolveEntryPath (entry: TarEntry) =
-        let target = Path.GetFullPath(Path.Combine(root, entry.Name))
-
-        if target <> root && not (target.StartsWith(rootPrefix, StringComparison.Ordinal)) then
-            raise (
-                InvalidOperationException
-                    $"The tar entry '{entry.Name}' would be extracted outside the destination directory."
-            )
-
-        target
-
-    use reader = new TarReader(source)
-
-    let mutable entry = reader.GetNextEntry()
-
-    while not (isNull entry) do
-        let target = resolveEntryPath entry
-
-        match entry.EntryType with
-        | TarEntryType.RegularFile
-        | TarEntryType.V7RegularFile
-        | TarEntryType.ContiguousFile ->
-            let parent = Path.GetDirectoryName target
-
-            if not (String.IsNullOrEmpty parent) then
-                Directory.CreateDirectory parent |> ignore
-
-            writeTarFile entry target
-        | TarEntryType.Directory -> Directory.CreateDirectory target |> ignore
-        | entryType ->
-            raise (InvalidOperationException $"The tar entry '{entry.Name}' has unsupported type {entryType}.")
-
-        entry <- reader.GetNextEntry()
-
-// Only one launcher at a time can move installs in this folder into place. The system unlocks the file if a launcher is interrupted, and moving a folder is quick, so there's never long to wait.
-let lockInstalls (folder: string) (action: unit -> unit) =
-    let rec openLock attempts =
-        try
-            new FileStream(Path.Combine(folder, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
-        with :? IOException when attempts > 1 ->
-            Thread.Sleep 50
-            openLock (attempts - 1)
-
-    use _lock = openLock 200
-    action ()
 
 let untarClient executable install (archivePath: string) =
     let path = versionPath install
@@ -155,63 +74,6 @@ let untarClient executable install (archivePath: string) =
         tryDeleteDirectory stagingDir
         Error(FailedToInstall("client", e))
 
-// Windows won't replace or delete a running program, but it will rename one, so a launcher in use is moved aside under this suffix and removed by a later run
-let replacedLauncherSuffix = ".old"
-
-let removeReplacedLaunchers (path: string) =
-    try
-        for old in Directory.GetFiles(Path.GetDirectoryName path, $".{Path.GetFileName path}.*{replacedLauncherSuffix}") do
-            try
-                File.Delete old
-            with _ ->
-                ()
-    with _ ->
-        ()
-
-let replaceLauncher (tempPath: string) (path: string) =
-    try
-        File.Move(tempPath, path, true)
-    with _ when File.Exists path ->
-        let oldPath =
-            Path.Combine(
-                Path.GetDirectoryName path,
-                $".{Path.GetFileName path}.{Path.GetRandomFileName()}{replacedLauncherSuffix}"
-            )
-
-        File.Move(path, oldPath)
-
-        try
-            File.Move(tempPath, path)
-        with _ ->
-            // the URL handler points at this path, so never leave it empty
-            if not (File.Exists path) then
-                File.Move(oldPath, path)
-
-            reraise ()
-
-let saveLauncher install (sourcePath: string) =
-    let path = launcherPath install
-
-    let tempPath =
-        Path.Combine(Path.GetDirectoryName path, $".{Path.GetFileName path}.{Path.GetRandomFileName()}")
-
-    try
-        File.Copy(sourcePath, tempPath)
-
-        // Studio runs don't register the URL handler, which is what otherwise makes the launcher executable
-        if not (OperatingSystem.IsWindows()) then
-            File.SetUnixFileMode(tempPath, enum<UnixFileMode> 0o755)
-
-        replaceLauncher tempPath path
-        Ok install
-    with e ->
-        try
-            File.Delete tempPath
-        with _ ->
-            ()
-
-        Error(FailedToInstall("launcher", e))
-
 let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) executable (manifest: ManifestEntry) install =
     if File.Exists(executable install) then
         Ok install
@@ -220,31 +82,6 @@ let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) execut
             verifyClient manifest archivePath
             >>= trigger u [ Indeterminate true; Text "Installing client..." ]
             >>= untarClient executable install)
-
-// Installs the launcher the manifest describes, replacing an older one. The new one is used from the next run onwards.
-let installLauncher (client: HttpClient) (u: Event<Update list>) (manifest: SetupManifest) install =
-    let path = launcherPath install
-    removeReplacedLaunchers path
-
-    let exists = File.Exists path
-
-    if exists && (verifyLauncher manifest.Launcher path).IsOk then
-        Ok install
-    else
-        u.Trigger [ Text "Downloading launcher..." ]
-
-        let installed =
-            download client u setupUrl "launcher" (launcherFilename ()) maxLauncherDownloadSize (fun downloadPath ->
-                verifyLauncher manifest.Launcher downloadPath
-                >>= trigger u [ Text "Installing launcher..." ]
-                >>= saveLauncher install)
-
-        match installed with
-        | Error e when exists && File.Exists path ->
-            // the launcher that's already there still works, so a failed update shouldn't stop anyone playing
-            eprintfn $"Could not update the launcher: {e}"
-            Ok install
-        | result -> result
 
 let installVersion client (u: Event<Update list>) year executable (manifest: SetupManifest) =
     log {

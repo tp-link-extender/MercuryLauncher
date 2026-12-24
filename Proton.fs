@@ -2,7 +2,7 @@ module Proton
 
 open Config
 open Download
-open Install
+open Files
 open Paths
 open System
 open System.Formats.Tar

@@ -59,7 +59,7 @@ let errorMessage =
         $"Failed to launch {name}.\n\
         \n\
         Details: {ex.Message}"
-    | FailedToLaunchUmu ex ->
+    | FailedToLaunchWine ex ->
         // umu-run is only involved when it's been asked for
         let advice =
             if Environment.GetEnvironmentVariable "MERCURY_LAUNCH_MODE" = "umu" then

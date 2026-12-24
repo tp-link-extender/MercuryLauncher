@@ -28,8 +28,13 @@
 		<Compile Include="Paths.fs" />
 		<Compile Include="Download.fs" />
 		<Compile Include="Manifest.fs" />
+		<Compile Include="Files.fs" />
+		<Compile Include="Archive.fs" />
+		<Compile Include="Verify.fs" />
+		<Compile Include="SelfUpdate.fs" />
 		<Compile Include="Install.fs" />
 		<Compile Include="Proton.fs" />
+		<Compile Include="Wine.fs" />
 		<Compile Include="Launch.fs" />
 		<Compile Include="Register.fs" />
 		<Compile Include="Cleanup.fs" />
