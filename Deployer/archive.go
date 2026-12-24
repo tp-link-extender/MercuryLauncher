@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha3"
@@ -15,6 +16,8 @@ import (
 )
 
 var encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
+
+const elfMagic = "\x7fELF"
 
 // addTree writes a directory's files and folders to a tar archive. Unlike tar.Writer.AddFS, it leaves out the user and group names and IDs of whoever runs the Deployer, since the archives are public, and modification times, so that unchanged files keep the same version
 func addTree(w *tar.Writer, dir string) error {
@@ -46,11 +49,9 @@ func addTree(w *tar.Writer, dir string) error {
 
 		if entry.IsDir() {
 			header.Name += "/"
-			return w.WriteHeader(header)
-		}
+			header.Mode = 0o755
 
-		if err := w.WriteHeader(header); err != nil {
-			return err
+			return w.WriteHeader(header)
 		}
 
 		file, err := fsys.Open(path)
@@ -60,7 +61,25 @@ func addTree(w *tar.Writer, dir string) error {
 
 		defer file.Close()
 
-		_, err = io.Copy(w, file)
+		contents := bufio.NewReader(file)
+
+		// The rest of the permissions depend on the umask of whoever runs the Deployer. Windows has no execute bits at all, so Linux programs are recognised by how they start.
+		start, err := contents.Peek(len(elfMagic))
+		if err != nil && err != io.EOF {
+			return err
+		}
+
+		if info.Mode()&0o111 != 0 || string(start) == elfMagic {
+			header.Mode = 0o755
+		} else {
+			header.Mode = 0o644
+		}
+
+		if err := w.WriteHeader(header); err != nil {
+			return err
+		}
+
+		_, err = io.Copy(w, contents)
 
 		return err
 	})

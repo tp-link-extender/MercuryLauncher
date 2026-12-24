@@ -33,10 +33,10 @@ func writeTestFile(t *testing.T, path, content string, mode os.FileMode) {
 	}
 }
 
-func TestArchiveLeavesOutOwner(t *testing.T) {
+func TestArchiveOwnersAndModes(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "content", "a.txt"), "hi", 0o644)
-	writeTestFile(t, filepath.Join(dir, "helper"), "run", 0o755)
+	writeTestFile(t, filepath.Join(dir, "helper"), elfMagic, 0o600)
 
 	var archive bytes.Buffer
 
@@ -75,7 +75,7 @@ func TestArchiveLeavesOutOwner(t *testing.T) {
 		modes[header.Name] = header.Mode
 	}
 
-	if len(got) != 3 || got["content/a.txt"] != "hi" || got["helper"] != "run" || modes["helper"] != 0o755 {
+	if len(got) != 3 || got["content/a.txt"] != "hi" || got["helper"] != elfMagic || modes["helper"] != 0o755 || modes["content/a.txt"] != 0o644 || modes["content/"] != 0o755 {
 		t.Errorf("unexpected archive contents %v with modes %v", got, modes)
 	}
 }
@@ -105,6 +105,11 @@ func TestVersionFollowsContents(t *testing.T) {
 		if err := os.Chtimes(touched, later, later); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	// as another umask would
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	if sameID, same := build(); sameID != id || !bytes.Equal(same, archive) {
