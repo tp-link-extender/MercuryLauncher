@@ -71,6 +71,17 @@ let rec copyMissing followLinks (source: string) (destination: string) =
             // this follows links, and keeps the permissions and modification time
             File.Copy(entry.FullName, target)
 
+// Wine only makes the drives when it makes the dosdevices folder itself, and Proton's default prefix comes with an empty one, so add them as Proton does
+let addDrives (prefix: string) =
+    let dosdevices = Path.Combine(prefix, "dosdevices")
+    Directory.CreateDirectory dosdevices |> ignore
+
+    for drive, target in [ "c:", "../drive_c"; "z:", "/" ] do
+        let path = Path.Combine(dosdevices, drive)
+
+        if isNull (FileInfo(path).LinkTarget) then
+            File.CreateSymbolicLink(path, target) |> ignore
+
 // runs Proton's wine directly, with the same prefix and environment variables umu-run sets, and without the seccomp filter that umu-run's WINELOADERNOEXEC brings
 let startProcessProton (exePath: string) (args: string array) =
     let proton = protonFolder ()
@@ -115,6 +126,10 @@ let startProcessProton (exePath: string) (args: string array) =
             copyMissing true (Path.Combine(defaultPrefix, "drive_c")) (Path.Combine(prefix, "drive_c"))
             copyMissing false defaultPrefix prefix
 
+    // outside the check above, to also repair a prefix made without them
+    addDrives prefix
+
+    if not complete then
         let boot = ProcessStartInfo(FileName = wine, UseShellExecute = false)
         boot.ArgumentList.Add "wineboot"
         boot.ArgumentList.Add "-u"
