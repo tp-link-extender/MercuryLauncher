@@ -1,6 +1,9 @@
 module Sha3
 
+open System
+open System.Buffers.Binary
 open System.IO
+open System.Numerics
 open System.Security.Cryptography
 
 // Keccak-f[1600] round constants.
@@ -30,65 +33,58 @@ let private roundConstants =
        0x0000000080000001UL
        0x8000000080008008UL |]
 
-// Rotation offsets for the rho step, indexed by x + 5 * y.
-let private rotationOffsets =
-    [| 0
-       1
-       62
-       28
-       27
-       36
-       44
-       6
-       55
-       20
-       3
-       10
-       43
-       25
-       39
-       41
-       45
-       15
-       21
-       8
-       18
-       2
-       61
-       56
-       14 |]
+// The rho and pi steps move every lane but the first in a single cycle. These are the lanes in the order the cycle visits them, and how far each one is rotated on the way.
+let private laneOrder = [| 10; 7; 11; 17; 18; 3; 5; 16; 8; 21; 24; 4; 15; 23; 19; 13; 12; 2; 20; 14; 22; 9; 6; 1 |]
+let private rotations = [| 1; 3; 6; 10; 15; 21; 28; 36; 45; 55; 2; 14; 27; 41; 56; 8; 25; 43; 62; 18; 39; 61; 20; 44 |]
 
-let private rotl (value: uint64) (bits: int) =
-    if bits = 0 then value else (value <<< bits) ||| (value >>> (64 - bits))
-
+// Written with few array accesses, since a launcher checks itself with this every time it runs on a Windows version without SHA3
 let private keccakF (state: uint64 array) =
-    let columns = Array.zeroCreate<uint64> 5
-    let next = Array.zeroCreate<uint64> 25
-
     for rc in roundConstants do
         // theta
-        for x in 0..4 do
-            columns.[x] <- state.[x] ^^^ state.[x + 5] ^^^ state.[x + 10] ^^^ state.[x + 15] ^^^ state.[x + 20]
+        let c0 = state[0] ^^^ state[5] ^^^ state[10] ^^^ state[15] ^^^ state[20]
+        let c1 = state[1] ^^^ state[6] ^^^ state[11] ^^^ state[16] ^^^ state[21]
+        let c2 = state[2] ^^^ state[7] ^^^ state[12] ^^^ state[17] ^^^ state[22]
+        let c3 = state[3] ^^^ state[8] ^^^ state[13] ^^^ state[18] ^^^ state[23]
+        let c4 = state[4] ^^^ state[9] ^^^ state[14] ^^^ state[19] ^^^ state[24]
+        let d0 = c4 ^^^ BitOperations.RotateLeft(c1, 1)
+        let d1 = c0 ^^^ BitOperations.RotateLeft(c2, 1)
+        let d2 = c1 ^^^ BitOperations.RotateLeft(c3, 1)
+        let d3 = c2 ^^^ BitOperations.RotateLeft(c4, 1)
+        let d4 = c3 ^^^ BitOperations.RotateLeft(c0, 1)
 
-        for x in 0..4 do
-            let d = columns.[(x + 4) % 5] ^^^ rotl columns.[(x + 1) % 5] 1
-
-            for y in 0..4 do
-                state.[x + 5 * y] <- state.[x + 5 * y] ^^^ d
+        for row in 0..4 do
+            let y = row * 5
+            state[y] <- state[y] ^^^ d0
+            state[y + 1] <- state[y + 1] ^^^ d1
+            state[y + 2] <- state[y + 2] ^^^ d2
+            state[y + 3] <- state[y + 3] ^^^ d3
+            state[y + 4] <- state[y + 4] ^^^ d4
 
         // rho and pi
-        for x in 0..4 do
-            for y in 0..4 do
-                let rotated = rotl state.[x + 5 * y] rotationOffsets.[x + 5 * y]
-                next.[y + 5 * ((2 * x + 3 * y) % 5)] <- rotated
+        let mutable moving = state[1]
+
+        for i in 0 .. laneOrder.Length - 1 do
+            let lane = laneOrder[i]
+            let next = state[lane]
+            state[lane] <- BitOperations.RotateLeft(moving, rotations[i])
+            moving <- next
 
         // chi
-        for x in 0..4 do
-            for y in 0..4 do
-                state.[x + 5 * y] <- next.[x + 5 * y] ^^^ ((~~~next.[((x + 1) % 5) + 5 * y]) &&& next.[((x + 2) % 5) + 5 * y])
+        for row in 0..4 do
+            let y = row * 5
+            let a0 = state[y]
+            let a1 = state[y + 1]
+            let a2 = state[y + 2]
+            let a3 = state[y + 3]
+            let a4 = state[y + 4]
+            state[y] <- a0 ^^^ (~~~a1 &&& a2)
+            state[y + 1] <- a1 ^^^ (~~~a2 &&& a3)
+            state[y + 2] <- a2 ^^^ (~~~a3 &&& a4)
+            state[y + 3] <- a3 ^^^ (~~~a4 &&& a0)
+            state[y + 4] <- a4 ^^^ (~~~a0 &&& a1)
 
         // iota
-        state.[0] <- state.[0] ^^^ rc
+        state[0] <- state[0] ^^^ rc
 
 // SHA3-256 absorbed in 1088-bit blocks and squeezed to 256 bits.
 type Sha3_256() =
@@ -102,16 +98,7 @@ type Sha3_256() =
         for laneIndex in 0..(rate / 8) - 1 do
             let offset = laneIndex * 8
 
-            let lane =
-                uint64 block.[offset]
-                ||| (uint64 block.[offset + 1] <<< 8)
-                ||| (uint64 block.[offset + 2] <<< 16)
-                ||| (uint64 block.[offset + 3] <<< 24)
-                ||| (uint64 block.[offset + 4] <<< 32)
-                ||| (uint64 block.[offset + 5] <<< 40)
-                ||| (uint64 block.[offset + 6] <<< 48)
-                ||| (uint64 block.[offset + 7] <<< 56)
-
+            let lane = BinaryPrimitives.ReadUInt64LittleEndian(ReadOnlySpan(block, offset, 8))
             state.[laneIndex] <- state.[laneIndex] ^^^ lane
 
     member _.Absorb(data: byte array, offset: int, count: int) =
