@@ -33,6 +33,20 @@ let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket install
         >>= trigger u [ Text $"Clearing old versions..." ]
         >>= fun () -> Ok(clearOldVersions install)
 
+let registerHandler ticket install =
+    let registered =
+        if Environment.OSVersion.Platform = PlatformID.Win32NT then
+            registerURIWindows install
+        else
+            registerURILinux install
+
+    match registered with
+    | Error e when ticket <> "" ->
+        // a ticket comes from a link, so a handler is already registered and works, even if it's for an older version
+        eprintfn $"Could not register the link handler: {errorMessage e}"
+        Ok install
+    | result -> result
+
 let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     u.Trigger [ Text $"Connecting to {name}..."; Indeterminate false ]
 
@@ -43,10 +57,7 @@ let init ticket year (c: Event<Control>) (u: Event<Update list>) =
         >>= log
         >>= installVersion client u year playerPath
         >>= trigger u [ Text "Registering protocol..." ]
-        >>= (if Environment.OSVersion.Platform = PlatformID.Win32NT then
-                 registerURIWindows
-             else
-                 registerURILinux)
+        >>= registerHandler ticket
         >>= launchAndComplete c u ticket
 
     match result with

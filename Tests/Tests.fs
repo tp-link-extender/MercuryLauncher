@@ -154,6 +154,14 @@ let ``launchers repairing the same install at once all succeed`` () =
             Assert.False(File.Exists(Path.Combine(versionPath install, "damaged"))))
 
 [<Fact>]
+let ``registering the handler only has to work without a ticket`` () =
+    withBase (fun folder ->
+        // there is no launcher in this folder to make executable, so registering it fails
+        let install = install folder "missing"
+        Assert.True((Program.registerHandler "" install).IsError)
+        Assert.True((Program.registerHandler "ticket" install).IsOk))
+
+[<Fact>]
 let ``an archive can't write outside its install`` () =
     withBase (fun folder ->
         let install = install folder "v"
