@@ -46,6 +46,31 @@ let protonFolder () =
         | None -> failwith "no Proton install found in Steam's compatibilitytools.d folders; set MERCURY_PROTON to a Proton install folder"
     | path -> path
 
+// Copies everything in a folder which the destination doesn't already have, keeping permissions and modification times. `cp -n` would do, but it reports files it skips as a failure in GNU coreutils 9.2 to 9.4.
+let rec copyMissing followLinks (source: string) (destination: string) =
+    Directory.CreateDirectory destination |> ignore
+
+    for entry in DirectoryInfo(source).GetFileSystemInfos() do
+        let target = Path.Combine(destination, entry.Name)
+        // a link counts as there even if what it points to isn't
+        let targetIsLink = not (isNull (FileInfo(target).LinkTarget))
+        let missing = not (targetIsLink || Path.Exists target)
+
+        if not followLinks && not (isNull entry.LinkTarget) then
+            if missing then
+                File.CreateSymbolicLink(target, entry.LinkTarget) |> ignore
+        elif entry :? DirectoryInfo then
+            // don't copy through a link to somewhere else, such as the user's own documents
+            if not targetIsLink then
+                copyMissing followLinks entry.FullName target
+
+                if missing then
+                    File.SetUnixFileMode(target, File.GetUnixFileMode entry.FullName)
+                    Directory.SetLastWriteTimeUtc(target, Directory.GetLastWriteTimeUtc entry.FullName)
+        elif missing then
+            // this follows links, and keeps the permissions and modification time
+            File.Copy(entry.FullName, target)
+
 // runs Proton's wine directly, with the same prefix and environment variables umu-run sets, and without the seccomp filter that umu-run's WINELOADERNOEXEC brings
 let startProcessProton (exePath: string) (args: string array) =
     let proton = protonFolder ()
@@ -83,30 +108,12 @@ let startProcessProton (exePath: string) (args: string array) =
         && File.Exists(Path.Combine(prefix, "drive_c", "windows", "syswow64", "user32.dll"))
 
     if not complete then
-        // as Proton does on first run, copy Proton's default prefix in first. Most of drive_c is links into Proton's own lib folder, which would dangle in the new prefix, so drive_c is copied with the links followed. The top level keeps its links, since the drive letters (dosdevices) point at ../drive_c. cp -n never overwrites what is already there.
+        // as Proton does on first run, copy Proton's default prefix in first. Most of drive_c is links into Proton's own lib folder, which would dangle in the new prefix, so drive_c is copied with the links followed. The top level keeps its links, since the drive letters (dosdevices) point at ../drive_c. What is already there is never overwritten.
         let defaultPrefix = Path.Combine(proton, "files", "share", "default_pfx")
 
         if Directory.Exists defaultPrefix then
-            let copyTree (source: string) (destination: string) (followLinks: bool) =
-                Directory.CreateDirectory destination |> ignore
-                let copy = ProcessStartInfo(FileName = "cp", UseShellExecute = false)
-                copy.ArgumentList.Add "-a"
-
-                if followLinks then
-                    copy.ArgumentList.Add "-L"
-
-                copy.ArgumentList.Add "-n"
-                copy.ArgumentList.Add(Path.Combine(source, "."))
-                copy.ArgumentList.Add destination
-
-                use copyProcess = Process.Start copy
-                copyProcess.WaitForExit()
-
-                if copyProcess.ExitCode <> 0 then
-                    failwith $"copying {source} into {destination} failed with exit code {copyProcess.ExitCode}"
-
-            copyTree (Path.Combine(defaultPrefix, "drive_c")) (Path.Combine(prefix, "drive_c")) true
-            copyTree defaultPrefix prefix false
+            copyMissing true (Path.Combine(defaultPrefix, "drive_c")) (Path.Combine(prefix, "drive_c"))
+            copyMissing false defaultPrefix prefix
 
         let boot = ProcessStartInfo(FileName = wine, UseShellExecute = false)
         boot.ArgumentList.Add "wineboot"

@@ -2,6 +2,7 @@ module Tests
 
 open Cleanup
 open Install
+open Launch
 open Paths
 open Register
 open System
@@ -169,3 +170,42 @@ let ``an archive can't write outside its install`` () =
         Assert.True((untarClient playerPath install archive).IsError)
         Assert.Empty(Directory.GetFiles(folder, "escaped", SearchOption.AllDirectories))
         Assert.False(Directory.Exists(versionPath install)))
+
+[<Fact>]
+let ``filling a prefix only copies what is missing`` () =
+    if not (OperatingSystem.IsWindows()) then
+        withBase (fun folder ->
+            let source = Path.Combine(folder, "source")
+            let path name = Path.Combine(folder, "prefix", name)
+            let write (path: string) (contents: string) =
+                Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
+                File.WriteAllText(path, contents)
+
+            write (Path.Combine(folder, "proton.dll")) "dll"
+            write (Path.Combine(source, "windows", "kept")) "default"
+            write (Path.Combine(source, "windows", "tool")) "tool"
+            write (Path.Combine(source, "documents", "a")) "default"
+            let mode = UnixFileMode.UserRead ||| UnixFileMode.UserExecute
+            File.SetUnixFileMode(Path.Combine(source, "windows", "tool"), mode)
+            File.CreateSymbolicLink(Path.Combine(source, "linked.dll"), "../proton.dll") |> ignore
+            write (path "windows/kept") "mine"
+            Directory.CreateDirectory(Path.Combine(folder, "home")) |> ignore
+            File.CreateSymbolicLink(path "documents", "../home") |> ignore
+
+            // the second time, everything is already there
+            for _ in 1..2 do
+                copyMissing true source (path "")
+                Assert.Equal("mine", File.ReadAllText(path "windows/kept"))
+                Assert.Equal(mode, File.GetUnixFileMode(path "windows/tool"))
+                Assert.Equal("dll", File.ReadAllText(path "linked.dll"))
+                Assert.Null(FileInfo(path "linked.dll").LinkTarget)
+                Assert.Empty(Directory.GetFiles(Path.Combine(folder, "home")))
+
+            File.Delete(path "linked.dll")
+            copyMissing false source (path "")
+            Assert.Equal("../proton.dll", FileInfo(path "linked.dll").LinkTarget)
+
+            // a real failure is still reported
+            File.Delete(path "linked.dll")
+            File.Delete(Path.Combine(folder, "proton.dll"))
+            Assert.ThrowsAny<IOException>(fun () -> copyMissing true source (path "")) |> ignore)
