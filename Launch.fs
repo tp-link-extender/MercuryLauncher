@@ -36,14 +36,14 @@ let findProton () =
     |> List.sortByDescending Directory.GetLastWriteTimeUtc
     |> List.tryHead
 
-// MERCURY_PROTON picks the Proton install folder; when it is not set, the newest Proton install found is used
+// the MERCURY_PROTON environment variable picks the Proton install folder; when it is not set, the newest Proton install found is used
 let protonFolder () =
     match Environment.GetEnvironmentVariable "MERCURY_PROTON" with
     | null
     | "" ->
         match findProton () with
         | Some folder -> folder
-        | None -> failwith "no Proton install found in Steam's compatibilitytools.d folders; set MERCURY_PROTON to a Proton install folder"
+        | None -> failwith "no Proton install found in Steam's compatibilitytools.d folders; set the MERCURY_PROTON environment variable to a Proton install folder"
     | path -> path
 
 // Copies everything in a folder which the destination doesn't already have, keeping permissions and modification times. `cp -n` would do, but it reports files it skips as a failure in GNU coreutils 9.2 to 9.4.

@@ -18,6 +18,12 @@ Comes with approximate sizes
 
 On NixOS, use `./publish-linux.sh` instead, which needs Podman. NixOS's own .NET SDK makes a launcher that only runs on NixOS.
 
+## Linux environment variables
+
+- `MERCURY_PROTON`: the Proton install folder to use. When it is not set, the newest Proton in Steam's `compatibilitytools.d` folders is used.
+- `MERCURY_WINEPREFIX`: the Wine prefix to use, instead of `~/.local/share/Mercury/prefix`.
+- `MERCURY_LAUNCH_MODE`: `proton` (the default) runs Proton's Wine directly, and `umu` runs programs through `umu-run`.
+
 ## Tests
 
 `dotnet test Tests` for the launcher, and `go test ./...` in the Deployer directory. Neither is part of a build or publish.
