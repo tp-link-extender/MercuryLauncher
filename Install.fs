@@ -8,6 +8,7 @@ open System.Formats.Tar
 open System.IO
 open System.IO.Compression
 open System.Net.Http
+open System.Threading
 open Types
 open Window
 
@@ -79,6 +80,18 @@ let extractTar (source: Stream) (destination: string) =
 
         entry <- reader.GetNextEntry()
 
+// Only one launcher at a time can move installs in this folder into place. The system unlocks the file if a launcher is interrupted, and moving a folder is quick, so there's never long to wait.
+let lockInstalls (folder: string) (action: unit -> unit) =
+    let rec openLock attempts =
+        try
+            new FileStream(Path.Combine(folder, ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+        with :? IOException when attempts > 1 ->
+            Thread.Sleep 50
+            openLock (attempts - 1)
+
+    use _lock = openLock 200
+    action ()
+
 let untarClient executable install (archivePath: string) =
     let path = versionPath install
     let installParent = Path.GetDirectoryName path
@@ -104,28 +117,24 @@ let untarClient executable install (archivePath: string) =
             use gz = new GZipStream(File.OpenRead archivePath, CompressionMode.Decompress)
             extractTar gz stagingDir
 
-        // Another launcher may have finished installing this version during the download, and its client may be running from there, so leave that install alone.
-        if installed () then
-            tryDeleteDirectory stagingDir
-        else
-            // Keep the existing installation until the full replacement has been extracted.
-            if Directory.Exists path then
-                Directory.Move(path, backupDir)
+        lockInstalls installParent (fun () ->
+            // Another launcher may have finished installing this version during the download, and its client may be running from there, so leave that install alone.
+            if not (installed ()) then
+                // Keep the existing installation until the full replacement has been extracted.
+                if Directory.Exists path then
+                    Directory.Move(path, backupDir)
 
-            try
-                Directory.Move(stagingDir, path)
-            with _ ->
-                if Directory.Exists backupDir && not (Directory.Exists path) then
-                    Directory.Move(backupDir, path)
+                try
+                    Directory.Move(stagingDir, path)
+                with _ ->
+                    if Directory.Exists backupDir then
+                        Directory.Move(backupDir, path)
 
-                // another launcher moving its own install into place first is as good as this one succeeding
-                if not (installed ()) then
-                    reraise()
+                    reraise())
 
-                tryDeleteDirectory stagingDir
-
-            // A leftover backup is preferable to reporting a failed install after the new version is live.
-            tryDeleteDirectory backupDir
+        // A leftover backup is preferable to reporting a failed install after the new version is live.
+        tryDeleteDirectory stagingDir
+        tryDeleteDirectory backupDir
 
         printfn $"Client installed to {path}"
 

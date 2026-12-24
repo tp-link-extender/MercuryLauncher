@@ -142,6 +142,18 @@ let ``launchers installing the same version at once all succeed`` () =
             Assert.Empty(Directory.GetDirectories(yearPath folder Client2013, ".version-*")))
 
 [<Fact>]
+let ``launchers repairing the same install at once all succeed`` () =
+    withBase (fun folder ->
+        for round in 1..20 do
+            let install = install folder $"v{round}"
+            Directory.CreateDirectory(versionPath install) |> ignore
+            File.WriteAllText(Path.Combine(versionPath install, "damaged"), "")
+            let archive = clientArchive folder [ Path.GetFileName(playerPath install), "player" ]
+            let results = Array.Parallel.init 4 (fun _ -> untarClient playerPath install archive)
+            Assert.All(results, fun result -> Assert.True(result.IsOk, $"{result}"))
+            Assert.False(File.Exists(Path.Combine(versionPath install, "damaged"))))
+
+[<Fact>]
 let ``an archive can't write outside its install`` () =
     withBase (fun folder ->
         let install = install folder "v"
