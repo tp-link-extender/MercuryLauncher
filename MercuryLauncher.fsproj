@@ -31,6 +31,7 @@
 		<Compile Include="Install.fs" />
 		<Compile Include="Launch.fs" />
 		<Compile Include="Register.fs" />
+		<Compile Include="Cleanup.fs" />
 		<Compile Include="Errors.fs" />
 		<Compile Include="Program.fs" />
 	</ItemGroup>

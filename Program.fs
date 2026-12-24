@@ -1,6 +1,7 @@
 module Program
 
 open Avalonia
+open Cleanup
 open Config
 open Errors
 open Install
