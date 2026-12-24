@@ -61,6 +61,14 @@ let launcherPlatform () =
 
 let (>>=) f x = bind x f
 
+// `result { ... }`, where each let! carries on with the value of an Ok and stops at the first Error
+type ResultBuilder() =
+    member _.Bind(value, next) = bind next value
+    member _.Return value = Ok value
+    member _.ReturnFrom(value: Result<_, _>) = value
+
+let result = ResultBuilder()
+
 let log i =
     printfn $"[LOG] {i}"
     Ok i

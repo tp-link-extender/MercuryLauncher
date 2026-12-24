@@ -26,41 +26,58 @@ let tryGetProperty (name: string) (element: JsonElement) : Result<JsonElement, E
     else
         Error(ManifestInvalid $"The manifest is missing the '{name}' field.")
 
-let getString (name: string) (element: JsonElement) : Result<string, ErrorType> =
-    if element.ValueKind = JsonValueKind.String then
-        match element.GetString() with
-        | null -> Error(ManifestInvalid $"The manifest field '{name}' must be a string.")
-        | value -> Ok value
-    else
-        Error(ManifestInvalid $"The manifest field '{name}' must be a string.")
+let getString (name: string) (parent: JsonElement) : Result<string, ErrorType> =
+    tryGetProperty name parent
+    >>= fun element ->
+        if element.ValueKind = JsonValueKind.String then
+            Ok(element.GetString())
+        else
+            Error(ManifestInvalid $"The manifest field '{name}' must be a string.")
 
-let getPositiveSize (name: string) (element: JsonElement) : Result<int64, ErrorType> =
-    let mutable size = 0L
+let getBytes (name: string) (parent: JsonElement) : Result<byte array, ErrorType> =
+    getString name parent
+    >>= fun value ->
+        try
+            Ok(Convert.FromBase64String value)
+        with :? FormatException ->
+            Error(ManifestInvalid $"The manifest field '{name}' must be valid base64.")
 
-    if element.ValueKind = JsonValueKind.Number && element.TryGetInt64(&size) && size > 0L then
-        Ok size
-    else
-        Error(ManifestInvalid $"The manifest field '{name}' must be a positive integer.")
+let getPositiveSize (name: string) (parent: JsonElement) : Result<int64, ErrorType> =
+    tryGetProperty name parent
+    >>= fun element ->
+        let mutable size = 0L
+
+        if element.ValueKind = JsonValueKind.Number && element.TryGetInt64(&size) && size > 0L then
+            Ok size
+        else
+            Error(ManifestInvalid $"The manifest field '{name}' must be a positive integer.")
 
 let isValidSha3Hash (hash: string) =
     hash.Length = 64
     && (hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+
+// The size and hash of a download, which clients and launchers are both described by
+let getSizeAndHash thing (entry: JsonElement) =
+    result {
+        let! size = getPositiveSize "size" entry
+        let! hash = getString "hash" entry
+
+        if isValidSha3Hash hash then
+            return size, hash
+        else
+            return! Error(ManifestInvalid $"The {thing} hash must be 64 lowercase hexadecimal characters.")
+    }
 
 let decodeManifestOuter (bytes: byte array) : Result<byte array * byte array, ErrorType> =
     try
         use document = JsonDocument.Parse bytes
         let root = document.RootElement
 
-        tryGetProperty "payload" root
-        >>= getString "payload"
-        >>= fun payload ->
-            tryGetProperty "signature" root
-            >>= getString "signature"
-            >>= fun signature ->
-                try
-                    Ok(Convert.FromBase64String payload, Convert.FromBase64String signature)
-                with :? FormatException ->
-                    Error(ManifestInvalid "The manifest payload and signature must be valid base64.")
+        result {
+            let! payload = getBytes "payload" root
+            let! signature = getBytes "signature" root
+            return payload, signature
+        }
     with :? JsonException as e ->
         Error(ManifestInvalid $"The manifest is not valid JSON: {e.Message}")
 
@@ -76,51 +93,26 @@ let parseManifestPayload (payload: byte array) year : Result<SetupManifest, Erro
         use document = JsonDocument.Parse payload
         let root = document.RootElement
 
-        let client =
-            tryGetProperty "algorithm" root
-            >>= getString "algorithm"
-            >>= fun algorithm ->
-                if algorithm <> "sha3-256" then
-                    Error(ManifestInvalid $"The manifest uses unsupported hash algorithm '{algorithm}'.")
-                else
-                    tryGetProperty "years" root
-                    >>= fun years ->
-                        tryGetProperty (versionString year) years
-                        >>= fun platforms ->
-                            tryGetProperty (launcherPlatform ()) platforms
-                            >>= fun entry ->
-                                tryGetProperty "version" entry
-                                >>= getString "version"
-                                >>= fun version ->
-                                    validateVersion version
-                                    >>= fun version ->
-                                        tryGetProperty "size" entry
-                                        >>= getPositiveSize "size"
-                                        >>= fun size ->
-                                            tryGetProperty "hash" entry
-                                            >>= getString "hash"
-                                            >>= fun hash ->
-                                                if isValidSha3Hash hash then
-                                                    Ok { Version = version; Size = size; Hash = hash }
-                                                else
-                                                    Error(ManifestInvalid "The manifest hash must be 64 lowercase hexadecimal characters.")
+        result {
+            let! algorithm = getString "algorithm" root
 
-        client
-        >>= fun client ->
-            tryGetProperty "launchers" root
-            >>= fun launchers ->
-                tryGetProperty (launcherPlatform ()) launchers
-                >>= fun entry ->
-                    tryGetProperty "size" entry
-                    >>= getPositiveSize "size"
-                    >>= fun size ->
-                        tryGetProperty "hash" entry
-                        >>= getString "hash"
-                        >>= fun hash ->
-                            if isValidSha3Hash hash then
-                                Ok { Client = client; Launcher = { Size = size; Hash = hash } }
-                            else
-                                Error(ManifestInvalid "The launcher hash must be 64 lowercase hexadecimal characters.")
+            if algorithm <> "sha3-256" then
+                return! Error(ManifestInvalid $"The manifest uses unsupported hash algorithm '{algorithm}'.")
+            else
+                let! years = tryGetProperty "years" root
+                let! platforms = tryGetProperty (versionString year) years
+                let! client = tryGetProperty (launcherPlatform ()) platforms
+                let! version = getString "version" client >>= validateVersion
+                let! clientSize, clientHash = getSizeAndHash "manifest" client
+
+                let! launchers = tryGetProperty "launchers" root
+                let! launcher = tryGetProperty (launcherPlatform ()) launchers
+                let! launcherSize, launcherHash = getSizeAndHash "launcher" launcher
+
+                return
+                    { Client = { Version = version; Size = clientSize; Hash = clientHash }
+                      Launcher = { Size = launcherSize; Hash = launcherHash } }
+        }
     with :? JsonException as e ->
         Error(ManifestInvalid $"The manifest payload is not valid JSON: {e.Message}")
 
