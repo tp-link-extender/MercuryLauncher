@@ -14,6 +14,7 @@ import (
 // The manifest being served still describes the published archive until a deployment finishes, and a failed one never replaces it, so the same version has to keep the same bytes
 func TestPublishedArchiveKeepsItsBytes(t *testing.T) {
 	staged, dir := t.TempDir(), t.TempDir()
+
 	writeTestFile(t, filepath.Join(staged, "a.txt"), "hello hello hello hello", 0o644)
 
 	var first bytes.Buffer
@@ -45,7 +46,6 @@ func TestPublishedArchiveKeepsItsBytes(t *testing.T) {
 	w.Close()
 
 	path := filepath.Join(dir, id)
-
 	check := func(want []byte) {
 		t.Helper()
 

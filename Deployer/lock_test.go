@@ -15,11 +15,13 @@ func TestLockDir(t *testing.T) {
 		}
 
 		os.Stdout.WriteString("locked\n")
+
 		select {}
 	}
 
 	dir := t.TempDir()
 	child := exec.Command(os.Args[0], "-test.run=^TestLockDir$")
+
 	child.Env = append(os.Environ(), "DEPLOYER_TEST_LOCK="+dir)
 
 	stdout, err := child.StdoutPipe()

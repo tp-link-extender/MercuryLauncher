@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-var encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
-
 const elfMagic = "\x7fELF"
+
+var encoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithPadding(base32.NoPadding)
 
 // addTree writes a directory's files and folders to a tar archive. Unlike tar.Writer.AddFS, it leaves out the user and group names and IDs of whoever runs the Deployer, since the archives are public, and modification times, so that unchanged files keep the same version
 func addTree(w *tar.Writer, dir string) error {
@@ -83,51 +83,6 @@ func addTree(w *tar.Writer, dir string) error {
 
 		return err
 	})
-}
-
-func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) {
-	gz, _ := gzip.NewWriterLevel(o, gzip.BestCompression)
-	hash := sha3.NewSHAKE256()
-	w := tar.NewWriter(io.MultiWriter(gz, hash))
-
-	if err = addTree(w, staging); err != nil {
-		return
-	}
-
-	// close the tar writer before reading the hash, so it covers the complete archive
-	if err = w.Close(); err != nil {
-		return
-	}
-
-	if err = gz.Close(); err != nil {
-		return
-	}
-
-	// the version comes from the uncompressed contents, so a Go update that compresses differently doesn't make everyone download the same files again
-	return versionID(hash), nil
-}
-
-func versionID(contents *sha3.SHAKE) string {
-	sum := make([]byte, 8)
-	contents.Read(sum)
-
-	return encoding.EncodeToString(sum)
-}
-
-// archiveID works out the version of an existing archive from its contents
-func archiveID(archive []byte) (string, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(archive))
-	if err != nil {
-		return "", err
-	}
-
-	hash := sha3.NewSHAKE256()
-
-	if _, err := io.Copy(hash, gz); err != nil {
-		return "", err
-	}
-
-	return versionID(hash), nil
 }
 
 // copyTree copies src into dst, preserving file modes and following symlinks so the merged tree holds regular files and directories only (the launcher rejects symlink entries when extracting). Files already present in dst are replaced.
@@ -232,4 +187,50 @@ func assembleStaging(stagingDir, overlayDir string) (string, error) {
 	}
 
 	return merged, nil
+}
+
+func versionID(contents *sha3.SHAKE) string {
+	sum := make([]byte, 8)
+
+	contents.Read(sum)
+
+	return encoding.EncodeToString(sum)
+}
+
+// archiveID works out the version of an existing archive from its contents
+func archiveID(archive []byte) (string, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return "", err
+	}
+
+	hash := sha3.NewSHAKE256()
+
+	if _, err := io.Copy(hash, gz); err != nil {
+		return "", err
+	}
+
+	return versionID(hash), nil
+}
+
+func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) {
+	gz, _ := gzip.NewWriterLevel(o, gzip.BestCompression)
+	hash := sha3.NewSHAKE256()
+	w := tar.NewWriter(io.MultiWriter(gz, hash))
+
+	if err = addTree(w, staging); err != nil {
+		return
+	}
+
+	// close the tar writer before reading the hash, so it covers the complete archive
+	if err = w.Close(); err != nil {
+		return
+	}
+
+	if err = gz.Close(); err != nil {
+		return
+	}
+
+	// the version comes from the uncompressed contents, so a Go update that compresses differently doesn't make everyone download the same files again
+	return versionID(hash), nil
 }

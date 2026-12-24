@@ -9,6 +9,36 @@ import (
 	"time"
 )
 
+// remove old client archives, leaving the version file and any unrelated files in place
+func clearVersionArchives(dir string) error {
+	files, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	for _, file := range files {
+		name := file.Name()
+		if !file.Type().IsRegular() || len(name) != encoding.EncodedLen(8) {
+			continue
+		}
+
+		id, err := encoding.DecodeString(name)
+		if err != nil || encoding.EncodeToString(id) != name {
+			continue
+		}
+
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // writeFileAtomic replaces a file in one step, so it's never served half-written
 func writeFileAtomic(dir, filename string, data []byte) error {
 	temp, err := os.CreateTemp(dir, "."+filename+"-*")
@@ -36,36 +66,6 @@ func writeFileAtomic(dir, filename string, data []byte) error {
 
 	if err := os.Rename(tempPath, filepath.Join(dir, filename)); err != nil {
 		return fmt.Errorf("replace %s: %w", filename, err)
-	}
-
-	return nil
-}
-
-// remove old client archives, leaving the version file and any unrelated files in place
-func clearVersionArchives(dir string) error {
-	files, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
-		return nil
-	}
-
-	if err != nil {
-		return err
-	}
-
-	for _, file := range files {
-		name := file.Name()
-		if !file.Type().IsRegular() || len(name) != encoding.EncodedLen(8) {
-			continue
-		}
-
-		id, err := encoding.DecodeString(name)
-		if err != nil || encoding.EncodeToString(id) != name {
-			continue
-		}
-
-		if err := os.Remove(filepath.Join(dir, name)); err != nil {
-			return err
-		}
 	}
 
 	return nil

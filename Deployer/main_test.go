@@ -35,6 +35,7 @@ func writeTestFile(t *testing.T, path, content string, mode os.FileMode) {
 
 func TestArchiveOwnersAndModes(t *testing.T) {
 	dir := t.TempDir()
+
 	writeTestFile(t, filepath.Join(dir, "content", "a.txt"), "hi", 0o644)
 	writeTestFile(t, filepath.Join(dir, "helper"), elfMagic, 0o600)
 
@@ -80,51 +81,9 @@ func TestArchiveOwnersAndModes(t *testing.T) {
 	}
 }
 
-func TestVersionFollowsContents(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "content", "a.txt")
-	writeTestFile(t, path, "hi", 0o644)
-
-	build := func() (string, []byte) {
-		t.Helper()
-
-		var archive bytes.Buffer
-
-		id, err := compressStagingDir(&archive, dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		return id, archive.Bytes()
-	}
-
-	id, archive := build()
-
-	for _, touched := range []string{path, filepath.Dir(path)} {
-		later := time.Now().Add(time.Hour)
-		if err := os.Chtimes(touched, later, later); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// as another umask would
-	if err := os.Chmod(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if sameID, same := build(); sameID != id || !bytes.Equal(same, archive) {
-		t.Error("unchanged files were given a new version")
-	}
-
-	writeTestFile(t, path, "ho", 0o644)
-
-	if newID, _ := build(); newID == id {
-		t.Error("changed files kept the same version")
-	}
-}
-
 func TestOverlayReplacesFileAndMode(t *testing.T) {
 	base, overlay := t.TempDir(), t.TempDir()
+
 	writeTestFile(t, filepath.Join(base, "helper"), "base", 0o444)
 	writeTestFile(t, filepath.Join(overlay, "helper"), "overlay", 0o755)
 
@@ -165,7 +124,10 @@ func TestSignedDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeTestFile(t, "key.pem", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), 0o600)
+	writeTestFile(t, "key.pem", string(pem.EncodeToMemory(&pem.Block{
+		Type: "PRIVATE KEY",
+		Bytes: der,
+	})), 0o600)
 
 	for _, dir := range []string{"2013", "2016", "2013-win-x64", "2013-linux-x64", "2016-win-x64", "2016-linux-x64"} {
 		writeTestFile(t, filepath.Join(staging, dir, dir), dir, 0o644)
@@ -221,11 +183,15 @@ func TestSignedDeployment(t *testing.T) {
 		for _, year := range []string{"2013", "2016"} {
 			for _, platform := range platforms {
 				entry := payload.Years[year][platform]
+
 				matches(filepath.Join(output, year, platform, entry.Version), entry.Size, entry.Hash)
 			}
 		}
 
-		for launcherName, platform := range map[string]string{name + "Launcher_win-x64.exe": "win-x64", name + "Launcher_linux-x64": "linux-x64"} {
+		for launcherName, platform := range map[string]string{
+			name + "Launcher_win-x64.exe": "win-x64",
+			name + "Launcher_linux-x64": "linux-x64",
+		} {
 			matches(filepath.Join(output, launcherName), payload.Launchers[platform].Size, payload.Launchers[platform].Hash)
 		}
 	}
@@ -248,4 +214,48 @@ func TestSignedDeployment(t *testing.T) {
 	}
 
 	check()
+}
+
+func TestVersionFollowsContents(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "content", "a.txt")
+
+	writeTestFile(t, path, "hi", 0o644)
+
+	build := func() (string, []byte) {
+		t.Helper()
+
+		var archive bytes.Buffer
+
+		id, err := compressStagingDir(&archive, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return id, archive.Bytes()
+	}
+	id, archive := build()
+
+	for _, touched := range []string{path, filepath.Dir(path)} {
+		later := time.Now().Add(time.Hour)
+
+		if err := os.Chtimes(touched, later, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// as another umask would
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if sameID, same := build(); sameID != id || !bytes.Equal(same, archive) {
+		t.Error("unchanged files were given a new version")
+	}
+
+	writeTestFile(t, path, "ho", 0o644)
+
+	if newID, _ := build(); newID == id {
+		t.Error("changed files kept the same version")
+	}
 }

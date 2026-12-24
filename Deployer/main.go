@@ -20,6 +20,14 @@ const (
 	stagingD = staging + "/%s"
 )
 
+func deployerRoot() string {
+	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), "Deployer.exe") {
+		return filepath.Dir(exe)
+	}
+
+	return "."
+}
+
 func resolveSigningKeyPath(flagValue string) string {
 	if flagValue != "" {
 		return flagValue
@@ -32,13 +40,6 @@ func resolveSigningKeyPath(flagValue string) string {
 	return defaultSigningKey
 }
 
-func deployerRoot() string {
-	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), "Deployer.exe") {
-		return filepath.Dir(exe)
-	}
-	return "."
-}
-
 func main() {
 	fmt.Println("MERCURY SETUP DEPLOYER 5")
 
@@ -48,27 +49,35 @@ func main() {
 	buildTools := flag.String("build-tools", "", "Android SDK build-tools directory for -android")
 	signed := flag.Bool("signed", false, "build the signed setup from staging without prompting")
 	keyFlag := flag.String("key", "", "path to the ECDSA P-256 PKCS#8 signing key (default $MERCURY_SIGNING_KEY or signing-key.pem)")
+
 	flag.Parse()
 
-	if flag.NArg() != 0 || (*release != "" && (*signed || *keyFlag != "")) ||
-		(*android && (*release != "" || *signed || *keyFlag != "")) ||
-		(!*android && (*apk != "" || *buildTools != "")) {
+	if flag.NArg() != 0 || *release != "" && (*signed || *keyFlag != "") || *android && (*release != "" || *signed || *keyFlag != "") || !*android && (*apk != "" || *buildTools != "") {
 		flag.Usage()
 		os.Exit(2)
 	}
-	plan := deployment{desktop: !*android, android: *android, release: *release}
+
+	plan := deployment{
+		desktop: !*android,
+		android: *android,
+		release: *release,
+	}
+
 	if len(os.Args) == 1 {
 		var err error
+
 		plan, err = promptDeployment(os.Stdin, os.Stdout)
 		if err != nil {
 			fmt.Println("Could not read deployment choice:", err)
 			os.Exit(1)
 		}
+
 		if !plan.desktop && !plan.android {
 			fmt.Println("Deployment cancelled.")
 			return
 		}
 	}
+
 	if plan.desktop {
 		if plan.release == "" {
 			if err := deploySigned(resolveSigningKeyPath(*keyFlag)); err != nil {
@@ -80,11 +89,13 @@ func main() {
 			os.Exit(1)
 		}
 	}
+
 	if plan.android {
 		if err := deployAndroid(deployerRoot(), *apk, *buildTools); err != nil {
 			fmt.Println("Android deployment failed:", err)
 			os.Exit(1)
 		}
 	}
+
 	fmt.Println("Setup deployer completed successfully.")
 }
