@@ -26,13 +26,10 @@ type Control =
     | Hide
     | Shutdown
 
-let width = 500
-let height = 320
 let blurRadius = 20
 
 let mainaccent = Color.FromRgb(119uy, 51uy, 255uy) // Mercury hsl(260 100 60)
 let darker = Color.FromRgb(9uy, 8uy, 10uy)
-let background = Color.FromRgb(15uy, 14uy, 17uy)
 let accent = Color.FromRgb(29uy, 28uy, 31uy)
 
 let viewPopup text =

@@ -152,11 +152,6 @@ type Sha3_256() =
 
         output
 
-let sha3_256 (data: byte array) : byte array =
-    let hasher = Sha3_256()
-    hasher.Absorb(data, 0, data.Length)
-    hasher.Finish()
-
 let sha3_256_stream_managed (stream: Stream) : byte array =
     let hasher = Sha3_256()
     let buffer = Array.zeroCreate<byte> 8192
