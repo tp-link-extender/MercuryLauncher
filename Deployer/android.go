@@ -142,11 +142,11 @@ func deployAndroid(root, apk, tools string) error {
 
 func publishAndroid(dir, pending string, release androidRelease) error {
 	// Serialize the version check and feed switch across concurrent deployments.
-	lock := filepath.Join(dir, ".publish-lock")
-	if err := os.Mkdir(lock, 0700); err != nil {
+	unlock, err := lockDir(dir)
+	if err != nil {
 		return fmt.Errorf("acquire Android publish lock: %w", err)
 	}
-	defer os.Remove(lock)
+	defer unlock()
 	data, err := os.ReadFile(filepath.Join(dir, "version.json"))
 	if err == nil {
 		var previous androidRelease
