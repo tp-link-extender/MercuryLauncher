@@ -95,7 +95,7 @@ type Sha3_256() =
     let mutable finished = false
 
     let xorBlock () =
-        for laneIndex in 0..(rate / 8) - 1 do
+        for laneIndex in 0..rate / 8 - 1 do
             let offset = laneIndex * 8
 
             let lane = BinaryPrimitives.ReadUInt64LittleEndian(ReadOnlySpan(block, offset, 8))
@@ -135,7 +135,7 @@ type Sha3_256() =
             let lane = state.[laneIndex]
 
             for byteIndex in 0..7 do
-                output.[laneIndex * 8 + byteIndex] <- byte ((lane >>> (8 * byteIndex)) &&& 0xFFUL)
+                output.[laneIndex * 8 + byteIndex] <- byte (lane >>> 8 * byteIndex &&& 0xFFUL)
 
         output
 

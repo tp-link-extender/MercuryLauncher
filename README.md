@@ -20,9 +20,13 @@ On NixOS, use `./publish-linux.sh` instead, which needs Podman. NixOS's own .NET
 
 ## Linux environment variables
 
-- `MERCURY_PROTON`: the Proton install folder to use. When it is not set, the newest Proton in Steam's `compatibilitytools.d` folders is used.
+- `MERCURY_PROTON`: the Proton install folder to use. When it is not set, the newest Proton in Steam's `compatibilitytools.d` folders is used, or else the launcher's own.
 - `MERCURY_WINEPREFIX`: the Wine prefix to use, instead of `~/.local/share/Mercury/prefix`.
 - `MERCURY_LAUNCH_MODE`: `proton` (the default) runs Proton's Wine directly, and `umu` runs programs through `umu-run`.
+
+## Proton
+
+On Linux, when the `MERCURY_PROTON` environment variable is not set and Steam's `compatibilitytools.d` folders hold no Proton, the launcher downloads [UMU-Proton](https://github.com/Open-Wine-Components/umu-proton) (about 500MB) into `~/.local/share/Mercury/Proton`. The version and its SHA-256 hash are set in `Proton.fs`. After changing them, each launcher installs the new version on its next run and removes its old one. Proton installed by Steam or anything else is never changed.
 
 ## Tests
 

@@ -56,6 +56,7 @@ let init ticket year (c: Event<Control>) (u: Event<Update list>) =
         requestManifest client year
         >>= log
         >>= installVersion client u year playerPath
+        >>= fun install -> ensureRuntime u |> Result.map (fun () -> install)
         >>= trigger u [ Text "Registering protocol..." ]
         >>= registerHandler ticket
         >>= launchAndComplete c u ticket
@@ -157,6 +158,7 @@ let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
         | Ok manifest ->
             use client = new HttpClient()
             installVersion client u year studioPath manifest
+            >>= fun install -> ensureRuntime u |> Result.map (fun () -> install)
             >>= fun install ->
                 startStudio args (studioPath install)
                 >>= fun studio ->
@@ -167,7 +169,10 @@ let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
             match installedVersionFolder year with
             | Some folder ->
                 let exe = Path.Combine(folder, $"{name}StudioBeta.exe")
-                if File.Exists exe then startStudio args exe else Error failure
+                if File.Exists exe then
+                    ensureRuntime u >>= fun () -> startStudio args exe
+                else
+                    Error failure
             | None -> Error failure
         | Error failure -> Error failure
 
@@ -194,15 +199,21 @@ let runInstalled (exeName: string) year (args: string array) =
             1
         else
             try
-                use proc =
-                    if Environment.OSVersion.Platform = PlatformID.Win32NT then
-                        startProcess exe args
-                    else
-                        startProcessUmu exe args
+                // there's no window here, so progress goes nowhere
+                match ensureRuntime (Event<Update list>()) with
+                | Error error ->
+                    eprintfn $"{errorMessage error}"
+                    1
+                | Ok() ->
+                    use proc =
+                        if Environment.OSVersion.Platform = PlatformID.Win32NT then
+                            startProcess exe args
+                        else
+                            startProcessUmu exe args
 
-                // stay in the foreground until it closes, otherwise the shell takes the terminal back while Wine is still printing to it
-                proc.WaitForExit()
-                proc.ExitCode
+                    // stay in the foreground until it closes, otherwise the shell takes the terminal back while Wine is still printing to it
+                    proc.WaitForExit()
+                    proc.ExitCode
             with e ->
                 eprintfn $"Failed to start {exe}: {e.Message}"
                 1

@@ -2,10 +2,12 @@ module Launch
 
 open Config
 open Paths
+open Proton
 open System
 open System.Diagnostics
 open System.IO
 open Types
+open Window
 
 let startProcess (exePath: string) (args: string array) = Process.Start(exePath, args)
 
@@ -22,29 +24,6 @@ let launchMode () =
     | "proton" -> "proton"
     | "umu" -> "umu"
     | other -> failwith $"MERCURY_LAUNCH_MODE must be umu or proton, not {other}"
-
-// the newest Proton install in Steam's compatibilitytools.d folders (the same places umu and Steam use), found by its wine binary
-let findProton () =
-    let home = Environment.GetFolderPath Environment.SpecialFolder.UserProfile
-
-    [ Path.Combine(appData (), "Steam", "compatibilitytools.d")
-      Path.Combine(home, ".steam", "root", "compatibilitytools.d")
-      Path.Combine(home, ".steam", "steam", "compatibilitytools.d") ]
-    |> List.filter Directory.Exists
-    |> List.collect (fun dir -> Directory.GetDirectories dir |> List.ofArray)
-    |> List.filter (fun folder -> File.Exists(Path.Combine(folder, "files", "bin", "wine")))
-    |> List.sortByDescending Directory.GetLastWriteTimeUtc
-    |> List.tryHead
-
-// the MERCURY_PROTON environment variable picks the Proton install folder; when it is not set, the newest Proton install found is used
-let protonFolder () =
-    match Environment.GetEnvironmentVariable "MERCURY_PROTON" with
-    | null
-    | "" ->
-        match findProton () with
-        | Some folder -> folder
-        | None -> failwith "no Proton install found in Steam's compatibilitytools.d folders; set the MERCURY_PROTON environment variable to a Proton install folder"
-    | path -> path
 
 // Copies everything in a folder which the destination doesn't already have, keeping permissions and modification times. `cp -n` would do, but it reports files it skips as a failure in GNU coreutils 9.2 to 9.4.
 let rec copyMissing followLinks (source: string) (destination: string) =
@@ -86,7 +65,7 @@ let addDrives (prefix: string) =
 let startProcessProton (exePath: string) (args: string array) =
     let proton = protonFolder ()
 
-    let wine = Path.Combine(proton, "files", "bin", "wine")
+    let wine = winePath proton
 
     if not (File.Exists wine) then
         failwith $"{wine} does not exist"
@@ -146,6 +125,13 @@ let startProcessProton (exePath: string) (args: string array) =
     configure psi
 
     Process.Start psi
+
+// installs Proton if this system needs it to start anything
+let ensureRuntime (u: Event<Update list>) =
+    if not (OperatingSystem.IsWindows()) && launchMode () = "proton" then
+        ensureProton u
+    else
+        Ok()
 
 let startProcessUmu (exePath: string) (args: string array) =
     match launchMode () with

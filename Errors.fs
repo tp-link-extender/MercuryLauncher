@@ -66,7 +66,7 @@ let errorMessage =
                 "Make sure you have umu-run installed and configured correctly.\n\n\
                 https://github.com/Open-Wine-Components/umu-launcher"
             else
-                "Make sure you have a version of Proton installed in Steam's compatibilitytools.d folder."
+                "If you set the MERCURY_PROTON environment variable, check that it points to a Proton install folder."
 
         $"Failed to launch {name}.\n\
         {advice}\n\

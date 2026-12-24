@@ -54,7 +54,7 @@ let getPositiveSize (name: string) (parent: JsonElement) : Result<int64, ErrorTy
 
 let isValidSha3Hash (hash: string) =
     hash.Length = 64
-    && (hash |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+    && hash |> Seq.forall (fun c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'f')
 
 // The size and hash of a download, which clients and launchers are both described by
 let getSizeAndHash thing (entry: JsonElement) =

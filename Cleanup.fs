@@ -4,7 +4,6 @@ open Paths
 open Register
 open System
 open System.IO
-open Types
 
 // Whether a client, Studio, or another launcher is running from a folder
 let inUse (folder: string) =
