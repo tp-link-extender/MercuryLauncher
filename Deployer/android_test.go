@@ -18,7 +18,7 @@ func TestAndroidPublish(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		return publishAndroid(dir, tmp, androidRelease{
+		return publishAndroid(dir, tmp, {
 			PackageName: androidPackage,
 			VersionName: "2.99.100",
 			VersionCode: code,
@@ -59,7 +59,7 @@ func TestAndroidPublish(t *testing.T) {
 		}
 	}
 
-	if err := publishAndroid(dir, filepath.Join(dir, "missing"), androidRelease{
+	if err := publishAndroid(dir, filepath.Join(dir, "missing"), {
 		VersionCode: 104,
 		File: "Mercury.apk",
 	}); err == nil {

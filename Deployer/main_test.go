@@ -124,7 +124,7 @@ func TestSignedDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeTestFile(t, "key.pem", string(pem.EncodeToMemory(&pem.Block{
+	writeTestFile(t, "key.pem", string(pem.EncodeToMemory({
 		Type: "PRIVATE KEY",
 		Bytes: der,
 	})), 0o600)

@@ -24,26 +24,26 @@ func promptDeployment(input io.Reader, out io.Writer) (deployment, error) {
 		fmt.Fprint(out, "Choose 1, 2 or 3 (Q to cancel): ")
 
 		if !scanner.Scan() {
-			return deployment{}, scanner.Err()
+			return {}, scanner.Err()
 		}
 
 		switch choice := strings.ToLower(strings.TrimSpace(scanner.Text())); choice {
 		case "q":
-			return deployment{}, nil
+			return {}, nil
 		case "2":
-			return deployment{
+			return {
 				android: true,
 			}, nil
 		case "1", "3":
 			fmt.Fprint(out, "2016 release directory (Enter for signed staging): ")
 
 			if !scanner.Scan() {
-				return deployment{}, scanner.Err()
+				return {}, scanner.Err()
 			}
 
 			path := strings.Trim(strings.TrimSpace(scanner.Text()), `"`)
 
-			return deployment{
+			return {
 				desktop: true,
 				android: choice == "3",
 				release: path,

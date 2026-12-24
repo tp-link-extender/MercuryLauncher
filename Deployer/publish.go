@@ -73,12 +73,12 @@ func writeFileAtomic(dir, filename string, data []byte) error {
 
 func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error) {
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return ManifestEntry{}, err
+		return {}, err
 	}
 
 	existing, err := os.ReadFile(filepath.Join(outputDir, id))
 	if err != nil && !os.IsNotExist(err) {
-		return ManifestEntry{}, fmt.Errorf("error reading published client archive: %w", err)
+		return {}, fmt.Errorf("error reading published client archive: %w", err)
 	}
 
 	// The same files can compress differently after a Go update. The manifest being served describes the archive that's already published, so keep that one, otherwise every install would fail until this deployment finishes.
@@ -102,14 +102,14 @@ func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error)
 		start := time.Now()
 
 		if err := writeFileAtomic(outputDir, id, archive); err != nil {
-			return ManifestEntry{}, fmt.Errorf("error writing client archive: %w", err)
+			return {}, fmt.Errorf("error writing client archive: %w", err)
 		}
 
 		fmt.Printf("Client archive written to output directory in %s\n", time.Since(start))
 	}
 
 	if err := writeFileAtomic(outputDir, "version", []byte(id)); err != nil {
-		return ManifestEntry{}, fmt.Errorf("error writing version file: %w", err)
+		return {}, fmt.Errorf("error writing version file: %w", err)
 	}
 
 	fmt.Println("Version file created with ID", id)

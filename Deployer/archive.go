@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 const elfMagic = "\x7fELF"
@@ -45,7 +44,7 @@ func addTree(w *tar.Writer, dir string) error {
 		header.Name = path
 		header.Uid, header.Gid = 0, 0
 		header.Uname, header.Gname = "", ""
-		header.ModTime = time.Time{}
+		header.ModTime = {}
 
 		if entry.IsDir() {
 			header.Name += "/"

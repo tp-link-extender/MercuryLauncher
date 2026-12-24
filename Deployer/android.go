@@ -130,16 +130,16 @@ func verifyAndroidAPK(java, tools, apk string) (androidRelease, error) {
 
 	certs, err := run(java, "-jar", filepath.Join(tools, "lib", "apksigner.jar"), "verify", "--print-certs", apk)
 	if err != nil {
-		return androidRelease{}, err
+		return {}, err
 	}
 
 	if _, err := run(filepath.Join(tools, "zipalign"), "-c", "-P", "16", "4", apk); err != nil {
-		return androidRelease{}, err
+		return {}, err
 	}
 
 	info, err := run(filepath.Join(tools, "aapt2"), "dump", "badging", apk)
 	if err != nil {
-		return androidRelease{}, err
+		return {}, err
 	}
 
 	return parseAndroidRelease(certs, info)

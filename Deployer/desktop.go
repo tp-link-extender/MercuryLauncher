@@ -75,16 +75,16 @@ func deployLocal(release, root string) error {
 func deployYear(stagingDir, overlayDir, outputDir string) (ManifestEntry, error) {
 	stagingFiles, err := os.ReadDir(stagingDir)
 	if err != nil {
-		return ManifestEntry{}, fmt.Errorf("error reading staging directory %s: %w", stagingDir, err)
+		return {}, fmt.Errorf("error reading staging directory %s: %w", stagingDir, err)
 	}
 
 	if len(stagingFiles) == 0 {
-		return ManifestEntry{}, fmt.Errorf("staging directory %s is empty. Please place your files in it", stagingDir)
+		return {}, fmt.Errorf("staging directory %s is empty. Please place your files in it", stagingDir)
 	}
 
 	merged, err := assembleStaging(stagingDir, overlayDir)
 	if err != nil {
-		return ManifestEntry{}, fmt.Errorf("error assembling staging directory: %w", err)
+		return {}, fmt.Errorf("error assembling staging directory: %w", err)
 	}
 
 	defer os.RemoveAll(merged)
@@ -96,7 +96,7 @@ func deployYear(stagingDir, overlayDir, outputDir string) (ManifestEntry, error)
 
 	id, err := compressStagingDir(o, merged)
 	if err != nil {
-		return ManifestEntry{}, fmt.Errorf("error compressing staging directory: %w", err)
+		return {}, fmt.Errorf("error compressing staging directory: %w", err)
 	}
 
 	fmt.Printf("Staging directory compressed in %s\n", time.Since(start))

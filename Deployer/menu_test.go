@@ -13,7 +13,7 @@ func TestPromptDeployment(t *testing.T) {
 		{
 			"desktop",
 			"1\r\n\"D:\\Client Build\"\r\n",
-			deployment{
+			{
 				desktop: true,
 				release: `D:\Client Build`,
 			},
@@ -21,21 +21,21 @@ func TestPromptDeployment(t *testing.T) {
 		{
 			"desktop signed",
 			"1\n\n",
-			deployment{
+			{
 				desktop: true,
 			},
 		},
 		{
 			"android",
 			"2\n",
-			deployment{
+			{
 				android: true,
 			},
 		},
 		{
 			"both",
 			" 3 \nReleaseClient\n",
-			deployment{
+			{
 				desktop: true,
 				android: true,
 				release: "ReleaseClient",
@@ -44,7 +44,7 @@ func TestPromptDeployment(t *testing.T) {
 		{
 			"both signed",
 			"3\n\n",
-			deployment{
+			{
 				desktop: true,
 				android: true,
 			},
@@ -52,13 +52,13 @@ func TestPromptDeployment(t *testing.T) {
 		{
 			"retry",
 			"\n4\n2\n",
-			deployment{
+			{
 				android: true,
 			},
 		},
-		{"cancel", "Q\n", deployment{}},
-		{"closed input", "", deployment{}},
-		{"missing path response", "3\n", deployment{}},
+		{"cancel", "Q\n", {}},
+		{"closed input", "", {}},
+		{"missing path response", "3\n", {}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out strings.Builder
