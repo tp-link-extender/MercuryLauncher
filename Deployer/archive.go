@@ -85,10 +85,30 @@ func compressStagingDir(o *bytes.Buffer, staging string) (id string, err error) 
 	}
 
 	// the version comes from the uncompressed contents, so a Go update that compresses differently doesn't make everyone download the same files again
-	sum := make([]byte, 8)
-	hash.Read(sum)
+	return versionID(hash), nil
+}
 
-	return encoding.EncodeToString(sum), nil
+func versionID(contents *sha3.SHAKE) string {
+	sum := make([]byte, 8)
+	contents.Read(sum)
+
+	return encoding.EncodeToString(sum)
+}
+
+// archiveID works out the version of an existing archive from its contents
+func archiveID(archive []byte) (string, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return "", err
+	}
+
+	hash := sha3.NewSHAKE256()
+
+	if _, err := io.Copy(hash, gz); err != nil {
+		return "", err
+	}
+
+	return versionID(hash), nil
 }
 
 // copyTree copies src into dst, preserving file modes and following symlinks so the merged tree holds regular files and directories only (the launcher rejects symlink entries when extracting). Files already present in dst are replaced.

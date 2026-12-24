@@ -76,19 +76,37 @@ func publishArchive(outputDir, id string, archive []byte) (ManifestEntry, error)
 		return ManifestEntry{}, err
 	}
 
+	existing, err := os.ReadFile(filepath.Join(outputDir, id))
+	if err != nil && !os.IsNotExist(err) {
+		return ManifestEntry{}, fmt.Errorf("error reading published client archive: %w", err)
+	}
+
+	// The same files can compress differently after a Go update. The manifest being served describes the archive that's already published, so keep that one, otherwise every install would fail until this deployment finishes.
+	existingID, err := archiveID(existing)
+	published := err == nil && existingID == id
+
+	if published {
+		archive = existing
+	}
+
 	sum := sha3.Sum256(archive)
 	entry := ManifestEntry{
 		Version: id,
 		Size: int64(len(archive)),
 		Hash: hex.EncodeToString(sum[:]),
 	}
-	start := time.Now()
 
-	if err := writeFileAtomic(outputDir, id, archive); err != nil {
-		return ManifestEntry{}, fmt.Errorf("error writing client archive: %w", err)
+	if published {
+		fmt.Println("Client archive is already in the output directory")
+	} else {
+		start := time.Now()
+
+		if err := writeFileAtomic(outputDir, id, archive); err != nil {
+			return ManifestEntry{}, fmt.Errorf("error writing client archive: %w", err)
+		}
+
+		fmt.Printf("Client archive written to output directory in %s\n", time.Since(start))
 	}
-
-	fmt.Printf("Client archive written to output directory in %s\n", time.Since(start))
 
 	if err := writeFileAtomic(outputDir, "version", []byte(id)); err != nil {
 		return ManifestEntry{}, fmt.Errorf("error writing version file: %w", err)
