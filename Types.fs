@@ -42,6 +42,12 @@ type SetupManifest =
     { Client: ManifestEntry
       Launcher: LauncherEntry }
 
+// One version of one year's client, and the folder every client is installed under
+type ClientInstall =
+    { Base: string
+      Year: Version
+      Version: string }
+
 let versionString =
     function
     | Client2013 -> "2013"
@@ -62,7 +68,3 @@ let log i =
 let trigger (u: Event<Update list>) updates d =
     u.Trigger updates
     Ok d
-
-let yes x a =
-    x ()
-    Ok a

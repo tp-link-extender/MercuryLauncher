@@ -9,7 +9,7 @@ open System.IO
 open Types
 
 // Register the protocol handler to this application
-let registerURIWindows (p, year, v) =
+let registerURIWindows install =
     try
         let key =
             Registry.CurrentUser.CreateSubKey($"Software\\Classes\\{launcherScheme}", true)
@@ -22,10 +22,10 @@ let registerURIWindows (p, year, v) =
         let openKey = shellKey.CreateSubKey "open"
         let commandKey = openKey.CreateSubKey "command"
 
-        let exePath = launcherPath p year v
+        let exePath = launcherPath install
         commandKey.SetValue("", $"\"{exePath}\" \"%%1\"")
 
-        Ok(p, year, v)
+        Ok install
     with e ->
         Error(FailedToRegister e)
 
@@ -59,7 +59,7 @@ let escapeDesktopExecArg (value: string) =
 
     sb.ToString()
 
-let registerURILinux (p, year, v) =
+let registerURILinux install =
     // $XDG_DATA_HOME, or ~/.local/share when it's not set; desktop files anywhere else are never found. Without DoNotVerify this is empty when the folder doesn't exist yet.
     let dataHome =
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify)
@@ -68,7 +68,7 @@ let registerURILinux (p, year, v) =
 
     printfn "%s" applicationsDir
 
-    let execPath = launcherPath p year v
+    let execPath = launcherPath install
     let desktopFilename = $"{name.ToLowerInvariant()}-launcher.desktop"
     let desktopPath = Path.Combine(applicationsDir, desktopFilename)
 
@@ -94,6 +94,6 @@ MimeType=x-scheme-handler/{launcherScheme};
         | Ok () ->
             match runRegistrationCommand "xdg-mime" [| "default"; desktopFilename; $"x-scheme-handler/{launcherScheme}" |] with
             | Error e -> Error e
-            | Ok () -> Ok(p, year, v)
+            | Ok () -> Ok install
     with e ->
         Error(FailedToRegister e)

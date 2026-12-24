@@ -42,13 +42,12 @@ let validateVersion (v: string) =
 let versionsPath s = Path.Combine(s, "Versions")
 
 // add the year (2013 / 2016) directory to the path
-let yearPath s =
-    function
-    | Client2013 -> Path.Combine(versionsPath s, "2013")
-    | Client2016 -> Path.Combine(versionsPath s, "2016")
+let yearPath s year =
+    Path.Combine(versionsPath s, versionString year)
 
 // add the version to the path
-let versionPath s year v = Path.Combine(yearPath s year, $"version-%s{v}")
+let versionPath install =
+    Path.Combine(yearPath install.Base install.Year, $"version-%s{install.Version}")
 
 let launcherFilename () =
     if Environment.OSVersion.Platform = PlatformID.Win32NT then
@@ -56,14 +55,14 @@ let launcherFilename () =
     else
         $"{name}Launcher_linux-x64"
 
-let launcherPath s year v =
-    Path.Combine(versionPath s year v, launcherFilename ())
+let launcherPath install =
+    Path.Combine(versionPath install, launcherFilename ())
 
-let playerPath s year v =
-    Path.Combine(versionPath s year v, $"{name}PlayerBeta.exe")
+let playerPath install =
+    Path.Combine(versionPath install, $"{name}PlayerBeta.exe")
 
-let studioPath s year v =
-    Path.Combine(versionPath s year v, $"{name}StudioBeta.exe")
+let studioPath install =
+    Path.Combine(versionPath install, $"{name}StudioBeta.exe")
 
 let appData () =
     if Environment.OSVersion.Platform = PlatformID.Win32NT then
@@ -80,7 +79,5 @@ let appData () =
 
         System.IO.Path.Combine(home, ".local/share")
 
-let getPath year (v: string) =
-    let path = [| appData (); name |]
-
-    Ok(path |> Path.Combine, year, v)
+// the install folder the launcher puts each year's clients in
+let installBase () = Path.Combine(appData (), name)

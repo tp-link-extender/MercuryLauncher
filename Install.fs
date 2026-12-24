@@ -79,11 +79,11 @@ let extractTar (source: Stream) (destination: string) =
 
         entry <- reader.GetNextEntry()
 
-let untarClient executable basePath year v (archivePath: string) =
-    let path = versionPath basePath year v
-    let installParent = yearPath basePath year
-    let stagingDir = Path.Combine(installParent, $".version-{v}-{Path.GetRandomFileName()}")
-    let backupDir = Path.Combine(installParent, $".version-{v}-backup-{Path.GetRandomFileName()}")
+let untarClient executable install (archivePath: string) =
+    let path = versionPath install
+    let installParent = Path.GetDirectoryName path
+    let stagingDir = Path.Combine(installParent, $".version-{install.Version}-{Path.GetRandomFileName()}")
+    let backupDir = Path.Combine(installParent, $".version-{install.Version}-backup-{Path.GetRandomFileName()}")
 
     let tryDeleteDirectory directory =
         try
@@ -92,7 +92,7 @@ let untarClient executable basePath year v (archivePath: string) =
         with _ -> ()
 
     // each install is staged in full before it's moved into place, so its executable being there means the install is complete
-    let installed () = File.Exists(executable basePath year v)
+    let installed () = File.Exists(executable install)
 
     try
         printfn $"Staging install for {path}"
@@ -129,18 +129,16 @@ let untarClient executable basePath year v (archivePath: string) =
 
         printfn $"Client installed to {path}"
 
-        Ok(basePath, year, v)
+        Ok install
 
     with e ->
         tryDeleteDirectory stagingDir
         Error(FailedToInstall("client", e))
 
-let ensurePath fn (p, year, v) = Ok(File.Exists(fn p year v), p, year, v)
-
 // clear old versions of this client year only, leaving the other year's installation (e.g. 2013 alongside 2016) untouched. only completed "version-*" installs, and staging and backup folders older than a day left behind by an interrupted install, are removed, so another launcher's in-progress ".version-*" folders survive, and the folder this launcher is running from is kept since Windows cannot delete it.
-let clearOldVersions (p: string) year v () =
-    let path = yearPath p year
-    let current = versionPath p year v
+let clearOldVersions install =
+    let current = versionPath install
+    let path = Path.GetDirectoryName current
     let running = Path.GetDirectoryName(Environment.ProcessPath: string)
     let leftoverCutoff = DateTime.UtcNow.AddDays -1.0
 
@@ -196,8 +194,8 @@ let replaceLauncher (tempPath: string) (path: string) =
 
             reraise()
 
-let saveLauncher (p, year, v) (sourcePath: string) =
-    let path = launcherPath p year v
+let saveLauncher install (sourcePath: string) =
+    let path = launcherPath install
     let tempPath = Path.Combine(Path.GetDirectoryName path, $".{Path.GetFileName path}.{Path.GetRandomFileName()}")
 
     try
@@ -208,29 +206,29 @@ let saveLauncher (p, year, v) (sourcePath: string) =
             File.SetUnixFileMode(tempPath, enum<UnixFileMode> 0o755)
 
         replaceLauncher tempPath path
-        Ok(p, year, v)
+        Ok install
     with e ->
         try File.Delete tempPath with _ -> ()
         Error(FailedToInstall("launcher", e))
 
-let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) executable (manifest: ManifestEntry) (d, p, year, v) =
-    if d then
-        Ok(p, year, v)
+let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) executable (manifest: ManifestEntry) install =
+    if File.Exists(executable install) then
+        Ok install
     else
-        download client u (setupUrlFor year) "client" manifest.Version maxClientDownloadSize (fun archivePath ->
+        download client u (setupUrlFor install.Year) "client" manifest.Version maxClientDownloadSize (fun archivePath ->
             verifyClient manifest archivePath
             >>= trigger u [ Indeterminate true; Text "Installing client..." ]
-            >>= untarClient executable p year v)
+            >>= untarClient executable install)
 
 // Installs the launcher the manifest describes, replacing an older one. The new one is used from the next run onwards.
-let installLauncher (client: HttpClient) (u: Event<Update list>) (manifest: SetupManifest) (p, year, v) =
-    let path = launcherPath p year v
+let installLauncher (client: HttpClient) (u: Event<Update list>) (manifest: SetupManifest) install =
+    let path = launcherPath install
     removeReplacedLaunchers path
 
     let exists = File.Exists path
 
     if exists && (verifyLauncher manifest.Launcher path).IsOk then
-        Ok(p, year, v)
+        Ok install
     else
         u.Trigger [ Text "Downloading launcher..." ]
 
@@ -238,28 +236,21 @@ let installLauncher (client: HttpClient) (u: Event<Update list>) (manifest: Setu
             download client u setupUrl "launcher" (launcherFilename ()) maxLauncherDownloadSize (fun downloadPath ->
                 verifyLauncher manifest.Launcher downloadPath
                 >>= trigger u [ Text "Installing launcher..." ]
-                >>= saveLauncher (p, year, v))
+                >>= saveLauncher install)
 
         match installed with
         | Error e when exists && File.Exists path ->
             // the launcher that's already there still works, so a failed update shouldn't stop anyone playing
             eprintfn $"Could not update the launcher: {e}"
-            Ok(p, year, v)
+            Ok install
         | result -> result
 
 let installVersion client (u: Event<Update list>) year executable (manifest: SetupManifest) =
-    getPath year manifest.Client.Version
-    >>= log
-    >>= trigger u [ Text "Getting client..." ]
-    >>= ensurePath executable
-    >>= log
+    log { Base = installBase (); Year = year; Version = manifest.Client.Version }
     >>= trigger u [ Text "Downloading client..." ]
     >>= downloadAndInstallClient client u executable manifest.Client
     >>= installLauncher client u manifest
     >>= log
-
-// the install folder the launcher puts each year's clients in
-let installBase () = Path.Combine(appData (), name)
 
 // the most recently written installed version folder for a year, or None when that year has no install
 let installedVersionFolder year =

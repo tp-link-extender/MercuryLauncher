@@ -15,10 +15,10 @@ open System.Net.Http
 open Types
 open Window
 
-let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket year (p, _, v) =
+let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket install =
     if ticket = "" then
         u.Trigger [ Text $"Clearing old versions..." ]
-        let r = clearOldVersions p year v ()
+        let r = clearOldVersions install
 
         if r.IsOk then
             u.Trigger [ Progress 100; Indeterminate false; Text "Done!" ]
@@ -30,11 +30,11 @@ let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket year (p
     else
         u.Trigger [ Text $"Starting {name}..." ]
 
-        launch ticket year (p, year, v)
+        launch ticket install
         >>= trigger u [ Text $"Finishing up..." ]
         >>= checkThatItLaunchedCorrectly
         >>= trigger u [ Text $"Clearing old versions..." ]
-        >>= clearOldVersions p year v
+        >>= fun () -> clearOldVersions install
 
 let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     u.Trigger [ Text $"Connecting to {name}..."; Indeterminate false ]
@@ -45,14 +45,12 @@ let init ticket year (c: Event<Control>) (u: Event<Update list>) =
         requestManifest client year
         >>= log
         >>= installVersion client u year playerPath
-        >>= yes (fun () -> log "register time" |> ignore)
         >>= trigger u [ Text "Registering protocol..." ]
         >>= (if Environment.OSVersion.Platform = PlatformID.Win32NT then
                  registerURIWindows
              else
                  registerURILinux)
-        >>= yes (fun () -> log "registered" |> ignore)
-        >>= launchAndComplete c u ticket year
+        >>= launchAndComplete c u ticket
 
     match result with
     | Ok _ ->
@@ -151,7 +149,7 @@ let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
         | Ok manifest ->
             use client = new HttpClient()
             installVersion client u year studioPath manifest
-            >>= fun (p, y, v) -> startStudio args (studioPath p y v)
+            >>= fun install -> startStudio args (studioPath install)
         | Error (FailedToConnect _ | ManifestFailedToGet _ as failure) ->
             // Only fall back for availability failures, never failed verification.
             match installedVersionFolder year with

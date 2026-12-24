@@ -139,19 +139,17 @@ let startProcessUmu (exePath: string) (args: string array) =
 
         Process.Start psi
 
-
-
-let launch ticket year (p, _, v) =
-    let procArgs = [| $"--play"; "-a"; authUrl; "-t"; authTicket; "-j"; joinUrl ticket year |]
+let launch ticket install =
+    let procArgs = [| $"--play"; "-a"; authUrl; "-t"; authTicket; "-j"; joinUrl ticket install.Year |]
 
     if Environment.OSVersion.Platform = PlatformID.Win32NT then
         try
-            Ok(startProcess (playerPath p year v) procArgs)
+            Ok(startProcess (playerPath install) procArgs)
         with e ->
             Error(FailedToLaunch e)
     else
         try
-            Ok(startProcessUmu (playerPath p year v) procArgs)
+            Ok(startProcessUmu (playerPath install) procArgs)
         with e ->
             Error(FailedToLaunchUmu e)
 
