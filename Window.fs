@@ -197,7 +197,7 @@ type MainWindow(xfn) as this =
 
                 window.Show())
 
-        controlEvent.Publish.Subscribe (function
+        controlEvent.Publish.Subscribe(function
             | SuccessMessage text ->
                 hadError <- false
                 showMessagePopup text

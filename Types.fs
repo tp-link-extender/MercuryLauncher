@@ -28,24 +28,25 @@ type Version =
     | Client2013
     | Client2016
 
-type ManifestEntry =
-    { Version: string
-      Size: int64
-      Hash: string }
+type ManifestEntry = {
+    Version: string
+    Size: int64
+    Hash: string
+}
 
-type LauncherEntry =
-    { Size: int64
-      Hash: string }
+type LauncherEntry = { Size: int64; Hash: string }
 
-type SetupManifest =
-    { Client: ManifestEntry
-      Launcher: LauncherEntry }
+type SetupManifest = {
+    Client: ManifestEntry
+    Launcher: LauncherEntry
+}
 
 // One version of one year's client, and the folder every client is installed under
-type ClientInstall =
-    { Base: string
-      Year: Version
-      Version: string }
+type ClientInstall = {
+    Base: string
+    Year: Version
+    Version: string
+}
 
 let versionString =
     function

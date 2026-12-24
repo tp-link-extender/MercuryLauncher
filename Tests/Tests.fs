@@ -23,8 +23,11 @@ let withBase (test: string -> unit) =
     finally
         Directory.Delete(folder, true)
 
-let install folder version =
-    { Base = folder; Year = Client2013; Version = version }
+let install folder version = {
+    Base = folder
+    Year = Client2013
+    Version = version
+}
 
 // a finished install of a version, with a file in it for every executable
 let addInstall folder version =
@@ -128,7 +131,13 @@ let clientArchive folder (files: (string * string) list) =
     use tar = new TarWriter(gz)
 
     for name, contents in files do
-        tar.WriteEntry(PaxTarEntry(TarEntryType.RegularFile, name, DataStream = new MemoryStream(Text.Encoding.UTF8.GetBytes contents)))
+        tar.WriteEntry(
+            PaxTarEntry(
+                TarEntryType.RegularFile,
+                name,
+                DataStream = new MemoryStream(Text.Encoding.UTF8.GetBytes contents)
+            )
+        )
 
     path
 
@@ -137,8 +146,13 @@ let ``launchers installing the same version at once all succeed`` () =
     withBase (fun folder ->
         for round in 1..20 do
             let install = install folder $"v{round}"
-            let archive = clientArchive folder [ Path.GetFileName(playerPath install), "player"; "content/a.txt", "a" ]
-            let results = Array.Parallel.init 4 (fun _ -> untarClient playerPath install archive)
+
+            let archive =
+                clientArchive folder [ Path.GetFileName(playerPath install), "player"; "content/a.txt", "a" ]
+
+            let results =
+                Array.Parallel.init 4 (fun _ -> untarClient playerPath install archive)
+
             Assert.All(results, fun result -> Assert.True(result.IsOk, $"{result}"))
             Assert.Equal("a", File.ReadAllText(Path.Combine(versionPath install, "content", "a.txt")))
             Assert.Empty(Directory.GetDirectories(yearPath folder Client2013, ".version-*")))
@@ -150,8 +164,13 @@ let ``launchers repairing the same install at once all succeed`` () =
             let install = install folder $"v{round}"
             Directory.CreateDirectory(versionPath install) |> ignore
             File.WriteAllText(Path.Combine(versionPath install, "damaged"), "")
-            let archive = clientArchive folder [ Path.GetFileName(playerPath install), "player" ]
-            let results = Array.Parallel.init 4 (fun _ -> untarClient playerPath install archive)
+
+            let archive =
+                clientArchive folder [ Path.GetFileName(playerPath install), "player" ]
+
+            let results =
+                Array.Parallel.init 4 (fun _ -> untarClient playerPath install archive)
+
             Assert.All(results, fun result -> Assert.True(result.IsOk, $"{result}"))
             Assert.False(File.Exists(Path.Combine(versionPath install, "damaged"))))
 
@@ -178,6 +197,7 @@ let ``filling a prefix only copies what is missing`` () =
         withBase (fun folder ->
             let source = Path.Combine(folder, "source")
             let path name = Path.Combine(folder, "prefix", name)
+
             let write (path: string) (contents: string) =
                 Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
                 File.WriteAllText(path, contents)
@@ -188,7 +208,10 @@ let ``filling a prefix only copies what is missing`` () =
             write (Path.Combine(source, "documents", "a")) "default"
             let mode = UnixFileMode.UserRead ||| UnixFileMode.UserExecute
             File.SetUnixFileMode(Path.Combine(source, "windows", "tool"), mode)
-            File.CreateSymbolicLink(Path.Combine(source, "linked.dll"), "../proton.dll") |> ignore
+
+            File.CreateSymbolicLink(Path.Combine(source, "linked.dll"), "../proton.dll")
+            |> ignore
+
             write (path "windows/kept") "mine"
             Directory.CreateDirectory(Path.Combine(folder, "home")) |> ignore
             File.CreateSymbolicLink(path "documents", "../home") |> ignore
@@ -209,7 +232,9 @@ let ``filling a prefix only copies what is missing`` () =
             // a real failure is still reported
             File.Delete(path "linked.dll")
             File.Delete(Path.Combine(folder, "proton.dll"))
-            Assert.ThrowsAny<IOException>(fun () -> copyMissing true source (path "")) |> ignore)
+
+            Assert.ThrowsAny<IOException>(fun () -> copyMissing true source (path ""))
+            |> ignore)
 
 [<Fact>]
 let ``installing Proton keeps its links and permissions, and removes old versions`` () =

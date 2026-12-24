@@ -47,7 +47,11 @@ let getPositiveSize (name: string) (parent: JsonElement) : Result<int64, ErrorTy
     >>= fun element ->
         let mutable size = 0L
 
-        if element.ValueKind = JsonValueKind.Number && element.TryGetInt64(&size) && size > 0L then
+        if
+            element.ValueKind = JsonValueKind.Number
+            && element.TryGetInt64(&size)
+            && size > 0L
+        then
             Ok size
         else
             Error(ManifestInvalid $"The manifest field '{name}' must be a positive integer.")
@@ -86,7 +90,8 @@ let verifyManifestSignature (payload: byte array) (signature: byte array) =
         use ecdsa = ECDsa.Create()
         ecdsa.ImportFromPem setupSigningPublicKey
         ecdsa.VerifyData(payload, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
-    with _ -> false
+    with _ ->
+        false
 
 let parseManifestPayload (payload: byte array) year : Result<SetupManifest, ErrorType> =
     try
@@ -109,9 +114,17 @@ let parseManifestPayload (payload: byte array) year : Result<SetupManifest, Erro
                 let! launcher = tryGetProperty (launcherPlatform ()) launchers
                 let! launcherSize, launcherHash = getSizeAndHash "launcher" launcher
 
-                return
-                    { Client = { Version = version; Size = clientSize; Hash = clientHash }
-                      Launcher = { Size = launcherSize; Hash = launcherHash } }
+                return {
+                    Client = {
+                        Version = version
+                        Size = clientSize
+                        Hash = clientHash
+                    }
+                    Launcher = {
+                        Size = launcherSize
+                        Hash = launcherHash
+                    }
+                }
         }
     with :? JsonException as e ->
         Error(ManifestInvalid $"The manifest payload is not valid JSON: {e.Message}")
@@ -119,14 +132,18 @@ let parseManifestPayload (payload: byte array) year : Result<SetupManifest, Erro
 let requestManifest (client: HttpClient) year : Result<SetupManifest, ErrorType> =
     let downloaded =
         try
-            use response = client.GetAsync($"{setupUrl}/manifest.json", HttpCompletionOption.ResponseHeadersRead).Result
+            use response =
+                client.GetAsync($"{setupUrl}/manifest.json", HttpCompletionOption.ResponseHeadersRead).Result
 
             match response.StatusCode with
             | HttpStatusCode.OK ->
                 let contentLength = response.Content.Headers.ContentLength
 
                 if contentLength.HasValue && contentLength.Value > int64 maxManifestSize then
-                    Error(ManifestInvalid $"The manifest is larger than the maximum allowed size of {maxManifestSize} bytes.")
+                    Error(
+                        ManifestInvalid
+                            $"The manifest is larger than the maximum allowed size of {maxManifestSize} bytes."
+                    )
                 else
                     use stream = response.Content.ReadAsStreamAsync().Result
                     use output = new MemoryStream()

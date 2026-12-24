@@ -14,10 +14,12 @@ let inUse (folder: string) =
             try
                 File.Open(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose()
                 false
-            with _ -> true)
+            with _ ->
+                true)
     else
         // Linux would let the files be deleted from under a client, but Wine runs each one in its own folder. Compare the end of the path, since the start may go through a symlink.
-        let ending = Path.Combine("Versions", DirectoryInfo(folder).Parent.Name, Path.GetFileName folder)
+        let ending =
+            Path.Combine("Versions", DirectoryInfo(folder).Parent.Name, Path.GetFileName folder)
 
         Directory.GetDirectories "/proc"
         |> Array.exists (fun proc ->
@@ -25,7 +27,8 @@ let inUse (folder: string) =
                 match DirectoryInfo(Path.Combine(proc, "cwd")).LinkTarget with
                 | null -> false
                 | cwd -> cwd.EndsWith(ending, StringComparison.Ordinal)
-            with _ -> false)
+            with _ ->
+                false)
 
 // Old versions only take up space, so failing to remove one is no reason to stop, and the next run tries again
 let tryRemove (folder: string) (remove: unit -> unit) =
@@ -37,7 +40,9 @@ let tryRemove (folder: string) (remove: unit -> unit) =
 let removeVersion (folder: string) =
     tryRemove folder (fun () ->
         // A version can come back, and one missing some of its files would be taken for a complete install, so move it out of the way before deleting anything.
-        let removed = Path.Combine(Path.GetDirectoryName folder, $".{Path.GetFileName folder}-old-{Path.GetRandomFileName()}")
+        let removed =
+            Path.Combine(Path.GetDirectoryName folder, $".{Path.GetFileName folder}-old-{Path.GetRandomFileName()}")
+
         Directory.Move(folder, removed)
         Directory.Delete(removed, true))
 

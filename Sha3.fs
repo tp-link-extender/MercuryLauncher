@@ -7,35 +7,87 @@ open System.Numerics
 open System.Security.Cryptography
 
 // Keccak-f[1600] round constants.
-let private roundConstants =
-    [| 0x0000000000000001UL
-       0x0000000000008082UL
-       0x800000000000808aUL
-       0x8000000080008000UL
-       0x000000000000808bUL
-       0x0000000080000001UL
-       0x8000000080008081UL
-       0x8000000000008009UL
-       0x000000000000008aUL
-       0x0000000000000088UL
-       0x0000000080008009UL
-       0x000000008000000aUL
-       0x000000008000808bUL
-       0x800000000000008bUL
-       0x8000000000008089UL
-       0x8000000000008003UL
-       0x8000000000008002UL
-       0x8000000000000080UL
-       0x000000000000800aUL
-       0x800000008000000aUL
-       0x8000000080008081UL
-       0x8000000000008080UL
-       0x0000000080000001UL
-       0x8000000080008008UL |]
+let private roundConstants = [|
+    0x0000000000000001UL
+    0x0000000000008082UL
+    0x800000000000808aUL
+    0x8000000080008000UL
+    0x000000000000808bUL
+    0x0000000080000001UL
+    0x8000000080008081UL
+    0x8000000000008009UL
+    0x000000000000008aUL
+    0x0000000000000088UL
+    0x0000000080008009UL
+    0x000000008000000aUL
+    0x000000008000808bUL
+    0x800000000000008bUL
+    0x8000000000008089UL
+    0x8000000000008003UL
+    0x8000000000008002UL
+    0x8000000000000080UL
+    0x000000000000800aUL
+    0x800000008000000aUL
+    0x8000000080008081UL
+    0x8000000000008080UL
+    0x0000000080000001UL
+    0x8000000080008008UL
+|]
 
 // The rho and pi steps move every lane but the first in a single cycle. These are the lanes in the order the cycle visits them, and how far each one is rotated on the way.
-let private laneOrder = [| 10; 7; 11; 17; 18; 3; 5; 16; 8; 21; 24; 4; 15; 23; 19; 13; 12; 2; 20; 14; 22; 9; 6; 1 |]
-let private rotations = [| 1; 3; 6; 10; 15; 21; 28; 36; 45; 55; 2; 14; 27; 41; 56; 8; 25; 43; 62; 18; 39; 61; 20; 44 |]
+let private laneOrder = [|
+    10
+    7
+    11
+    17
+    18
+    3
+    5
+    16
+    8
+    21
+    24
+    4
+    15
+    23
+    19
+    13
+    12
+    2
+    20
+    14
+    22
+    9
+    6
+    1
+|]
+
+let private rotations = [|
+    1
+    3
+    6
+    10
+    15
+    21
+    28
+    36
+    45
+    55
+    2
+    14
+    27
+    41
+    56
+    8
+    25
+    43
+    62
+    18
+    39
+    61
+    20
+    44
+|]
 
 // Written with few array accesses, since a launcher checks itself with this every time it runs on a Windows version without SHA3
 let private keccakF (state: uint64 array) =
@@ -95,7 +147,7 @@ type Sha3_256() =
     let mutable finished = false
 
     let xorBlock () =
-        for laneIndex in 0..rate / 8 - 1 do
+        for laneIndex in 0 .. rate / 8 - 1 do
             let offset = laneIndex * 8
 
             let lane = BinaryPrimitives.ReadUInt64LittleEndian(ReadOnlySpan(block, offset, 8))

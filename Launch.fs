@@ -85,11 +85,13 @@ let startProcessProton (exePath: string) (args: string array) =
             match psi.Environment.TryGetValue "WINEDEBUG" with
             | true, value -> value
             | _ -> null
+
         if String.IsNullOrEmpty winedebug then
             psi.Environment["WINEDEBUG"] <- "fixme-all"
         // Wine normally runs 32-bit programs with 32-bit Linux libraries. Where the system can't load those (such as NixOS), wow64 mode runs them with only the 64-bit ones.
         if not (File.Exists "/lib/ld-linux.so.2" || psi.Environment.ContainsKey "WINEARCH") then
             psi.Environment["WINEARCH"] <- "wow64"
+
         applyNvidiaEnvironment psi
 
     // a prefix needs filling and booting when it has never been run, or when its first boot was cut short; Studio is 32-bit, so syswow64 must be complete too
@@ -138,8 +140,7 @@ let startProcessUmu (exePath: string) (args: string array) =
     | "proton" -> startProcessProton exePath args
     | _ ->
         // pass the arguments directly instead of building a shell command, so characters in the join URL (e.g. '?' or '&') are not interpreted by bash
-        let psi =
-            ProcessStartInfo(FileName = "umu-run", UseShellExecute = false)
+        let psi = ProcessStartInfo(FileName = "umu-run", UseShellExecute = false)
 
         psi.ArgumentList.Add exePath
         args |> Array.iter psi.ArgumentList.Add
@@ -148,7 +149,15 @@ let startProcessUmu (exePath: string) (args: string array) =
         Process.Start psi
 
 let launch ticket install =
-    let procArgs = [| $"--play"; "-a"; authUrl; "-t"; authTicket; "-j"; joinUrl ticket install.Year |]
+    let procArgs = [|
+        $"--play"
+        "-a"
+        authUrl
+        "-t"
+        authTicket
+        "-j"
+        joinUrl ticket install.Year
+    |]
 
     if Environment.OSVersion.Platform = PlatformID.Win32NT then
         try

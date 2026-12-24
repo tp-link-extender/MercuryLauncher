@@ -52,7 +52,9 @@ let escapeDesktopExecArg (value: string) =
     for c in value do
         match c with
         | '\\' -> sb.Append(@"\\\\") |> ignore
-        | '"' | '`' | '$' -> sb.Append(@"\\").Append(c) |> ignore
+        | '"'
+        | '`'
+        | '$' -> sb.Append(@"\\").Append(c) |> ignore
         | '%' -> sb.Append("%%") |> ignore
         | _ -> sb.Append(c) |> ignore
 
@@ -63,7 +65,10 @@ let desktopFilename = $"{launcherScheme}.desktop"
 let applicationsFolder () =
     // $XDG_DATA_HOME, or ~/.local/share when it's not set; desktop files anywhere else are never found. Without DoNotVerify this is empty when the folder doesn't exist yet.
     let dataHome =
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify)
+        Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify
+        )
 
     Path.Combine(dataHome, "applications")
 
@@ -92,7 +97,12 @@ MimeType=x-scheme-handler/{launcherScheme};
 let registerURILinux install =
     try
         let launcher = launcherPath install
-        let execute = UnixFileMode.UserExecute ||| UnixFileMode.GroupExecute ||| UnixFileMode.OtherExecute
+
+        let execute =
+            UnixFileMode.UserExecute
+            ||| UnixFileMode.GroupExecute
+            ||| UnixFileMode.OtherExecute
+
         File.SetUnixFileMode(launcher, File.GetUnixFileMode launcher ||| execute)
         writeDesktopFile install
 
@@ -108,7 +118,10 @@ let opensLinks (folder: string) =
     try
         if OperatingSystem.IsWindows() then
             use key = Registry.CurrentUser.OpenSubKey $"{registryKey}\\shell\\open\\command"
-            not (isNull key) && (string (key.GetValue "")).Contains(folder, StringComparison.OrdinalIgnoreCase)
+
+            not (isNull key)
+            && (string (key.GetValue "")).Contains(folder, StringComparison.OrdinalIgnoreCase)
         else
             File.ReadAllText(desktopPath ()).Contains(escapeDesktopExecArg folder)
-    with _ -> false
+    with _ ->
+        false

@@ -35,13 +35,23 @@ let copyWithLimit (source: Stream) (destination: Stream) maxSize thing (onProgre
         total <- total + int64 bytesRead
 
         if total > maxSize then
-            raise (InvalidOperationException $"The {thing} download exceeded the maximum allowed size of {maxSize} bytes.")
+            raise (
+                InvalidOperationException $"The {thing} download exceeded the maximum allowed size of {maxSize} bytes."
+            )
 
         destination.Write(buffer, 0, bytesRead)
         onProgress total
         bytesRead <- readBlock ()
 
-let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thing path maxSize (consume: string -> Result<'a, ErrorType>) : Result<'a, ErrorType> =
+let download
+    (client: HttpClient)
+    (u: Event<Update list>)
+    (baseUrl: string)
+    thing
+    path
+    maxSize
+    (consume: string -> Result<'a, ErrorType>)
+    : Result<'a, ErrorType> =
     let tempPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName())
 
     let downloaded =
@@ -56,7 +66,13 @@ let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thin
                 let contentLength = response.Content.Headers.ContentLength
 
                 if contentLength.HasValue && contentLength.Value > maxSize then
-                    Error(FailedToDownload(thing, InvalidOperationException $"The {thing} download is larger than the maximum allowed size of {maxSize} bytes."))
+                    Error(
+                        FailedToDownload(
+                            thing,
+                            InvalidOperationException
+                                $"The {thing} download is larger than the maximum allowed size of {maxSize} bytes."
+                        )
+                    )
                 else
                     let upd =
                         match Option.ofNullable contentLength with
@@ -86,9 +102,17 @@ let download (client: HttpClient) (u: Event<Update list>) (baseUrl: string) thin
 
     match downloaded with
     | Error e ->
-        try File.Delete tempPath with _ -> ()
+        try
+            File.Delete tempPath
+        with _ ->
+            ()
+
         Error e
-    | Ok () ->
-        try consume tempPath
+    | Ok() ->
+        try
+            consume tempPath
         finally
-            try File.Delete tempPath with _ -> ()
+            try
+                File.Delete tempPath
+            with _ ->
+                ()

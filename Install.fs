@@ -47,14 +47,19 @@ let writeTarFile (entry: TarEntry) (target: string) =
         File.SetUnixFileMode(target, entry.Mode)
 
 let extractTar (source: Stream) (destination: string) =
-    let root = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+    let root =
+        Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+
     let rootPrefix = root + string Path.DirectorySeparatorChar
 
     let resolveEntryPath (entry: TarEntry) =
         let target = Path.GetFullPath(Path.Combine(root, entry.Name))
 
         if target <> root && not (target.StartsWith(rootPrefix, StringComparison.Ordinal)) then
-            raise (InvalidOperationException $"The tar entry '{entry.Name}' would be extracted outside the destination directory.")
+            raise (
+                InvalidOperationException
+                    $"The tar entry '{entry.Name}' would be extracted outside the destination directory."
+            )
 
         target
 
@@ -76,7 +81,8 @@ let extractTar (source: Stream) (destination: string) =
 
             writeTarFile entry target
         | TarEntryType.Directory -> Directory.CreateDirectory target |> ignore
-        | entryType -> raise (InvalidOperationException $"The tar entry '{entry.Name}' has unsupported type {entryType}.")
+        | entryType ->
+            raise (InvalidOperationException $"The tar entry '{entry.Name}' has unsupported type {entryType}.")
 
         entry <- reader.GetNextEntry()
 
@@ -95,14 +101,19 @@ let lockInstalls (folder: string) (action: unit -> unit) =
 let untarClient executable install (archivePath: string) =
     let path = versionPath install
     let installParent = Path.GetDirectoryName path
-    let stagingDir = Path.Combine(installParent, $".version-{install.Version}-{Path.GetRandomFileName()}")
-    let backupDir = Path.Combine(installParent, $".version-{install.Version}-backup-{Path.GetRandomFileName()}")
+
+    let stagingDir =
+        Path.Combine(installParent, $".version-{install.Version}-{Path.GetRandomFileName()}")
+
+    let backupDir =
+        Path.Combine(installParent, $".version-{install.Version}-backup-{Path.GetRandomFileName()}")
 
     let tryDeleteDirectory directory =
         try
             if Directory.Exists directory then
                 Directory.Delete(directory, true)
-        with _ -> ()
+        with _ ->
+            ()
 
     // each install is staged in full before it's moved into place, so its executable being there means the install is complete
     let installed () = File.Exists(executable install)
@@ -130,7 +141,7 @@ let untarClient executable install (archivePath: string) =
                     if Directory.Exists backupDir then
                         Directory.Move(backupDir, path)
 
-                    reraise())
+                    reraise ())
 
         // A leftover backup is preferable to reporting a failed install after the new version is live.
         tryDeleteDirectory stagingDir
@@ -150,14 +161,23 @@ let replacedLauncherSuffix = ".old"
 let removeReplacedLaunchers (path: string) =
     try
         for old in Directory.GetFiles(Path.GetDirectoryName path, $".{Path.GetFileName path}.*{replacedLauncherSuffix}") do
-            try File.Delete old with _ -> ()
-    with _ -> ()
+            try
+                File.Delete old
+            with _ ->
+                ()
+    with _ ->
+        ()
 
 let replaceLauncher (tempPath: string) (path: string) =
     try
         File.Move(tempPath, path, true)
     with _ when File.Exists path ->
-        let oldPath = Path.Combine(Path.GetDirectoryName path, $".{Path.GetFileName path}.{Path.GetRandomFileName()}{replacedLauncherSuffix}")
+        let oldPath =
+            Path.Combine(
+                Path.GetDirectoryName path,
+                $".{Path.GetFileName path}.{Path.GetRandomFileName()}{replacedLauncherSuffix}"
+            )
+
         File.Move(path, oldPath)
 
         try
@@ -167,11 +187,13 @@ let replaceLauncher (tempPath: string) (path: string) =
             if not (File.Exists path) then
                 File.Move(oldPath, path)
 
-            reraise()
+            reraise ()
 
 let saveLauncher install (sourcePath: string) =
     let path = launcherPath install
-    let tempPath = Path.Combine(Path.GetDirectoryName path, $".{Path.GetFileName path}.{Path.GetRandomFileName()}")
+
+    let tempPath =
+        Path.Combine(Path.GetDirectoryName path, $".{Path.GetFileName path}.{Path.GetRandomFileName()}")
 
     try
         File.Copy(sourcePath, tempPath)
@@ -183,7 +205,11 @@ let saveLauncher install (sourcePath: string) =
         replaceLauncher tempPath path
         Ok install
     with e ->
-        try File.Delete tempPath with _ -> ()
+        try
+            File.Delete tempPath
+        with _ ->
+            ()
+
         Error(FailedToInstall("launcher", e))
 
 let downloadAndInstallClient (client: HttpClient) (u: Event<Update list>) executable (manifest: ManifestEntry) install =
@@ -221,7 +247,11 @@ let installLauncher (client: HttpClient) (u: Event<Update list>) (manifest: Setu
         | result -> result
 
 let installVersion client (u: Event<Update list>) year executable (manifest: SetupManifest) =
-    log { Base = installBase (); Year = year; Version = manifest.Client.Version }
+    log {
+        Base = installBase ()
+        Year = year
+        Version = manifest.Client.Version
+    }
     >>= trigger u [ Text "Downloading client..." ]
     >>= downloadAndInstallClient client u executable manifest.Client
     >>= installLauncher client u manifest

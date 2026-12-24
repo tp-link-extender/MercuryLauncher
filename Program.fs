@@ -144,19 +144,23 @@ let startStudio (args: string array) exe =
             info.Environment[studioMarker] <- "1"
             args |> Array.iter info.ArgumentList.Add
             Ok(Process.Start info)
-        with e -> Error(FailedToLaunch e)
+        with e ->
+            Error(FailedToLaunch e)
     else
         try
             Ok(startProcessUmu exe args)
-        with e -> Error(FailedToLaunchUmu e)
+        with e ->
+            Error(FailedToLaunchUmu e)
 
 let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
     u.Trigger [ Text "Checking for Studio updates..."; Indeterminate true ]
     use check = new HttpClient(Timeout = TimeSpan.FromSeconds 10.)
+
     let result =
         match requestManifest check year with
         | Ok manifest ->
             use client = new HttpClient()
+
             installVersion client u year studioPath manifest
             >>= fun install -> ensureRuntime u |> Result.map (fun () -> install)
             >>= fun install ->
@@ -164,11 +168,12 @@ let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
                 >>= fun studio ->
                     clearOldVersions install
                     Ok studio
-        | Error (FailedToConnect _ | ManifestFailedToGet _ as failure) ->
+        | Error(FailedToConnect _ | ManifestFailedToGet _ as failure) ->
             // Only fall back for availability failures, never failed verification.
             match installedVersionFolder year with
             | Some folder ->
                 let exe = Path.Combine(folder, $"{name}StudioBeta.exe")
+
                 if File.Exists exe then
                     ensureRuntime u >>= fun () -> startStudio args exe
                 else
