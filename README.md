@@ -18,6 +18,10 @@ Comes with approximate sizes
 
 On NixOS, use `./publish-linux.sh` instead, which needs Podman. NixOS's own .NET SDK makes a launcher that only runs on NixOS.
 
+## Tests
+
+`dotnet test Tests` for the launcher, and `go test ./...` in the Deployer directory. Neither is part of a build or publish.
+
 ## Interactive deployment
 
 Run `.\Deployer.exe` from the Deployer directory. Choose **1** for desktop clients, **2** for the Android APK, **3** for both, or **Q** to cancel. For desktop deployments, enter a local 2016 release directory or press Enter to use signed staging. Both runs desktop first and stops if it fails. Android uses the default signed APK. Explicit flags skip the menu.
@@ -27,6 +31,8 @@ Run `.\Deployer.exe` from the Deployer directory. Choose **1** for desktop clien
 Each time it runs, an installed launcher compares itself with the signed manifest and downloads the new one if they differ. The new launcher is used from the next run onwards.
 
 A client's version comes from its files' contents, so redeploying unchanged files does not make players download them again.
+
+Once a client or Studio has been updated, older versions of the same year are removed, apart from any which are still running or which contain the launcher that opens links.
 
 ## Android ARM64 releases
 
