@@ -8,11 +8,12 @@ open System.Diagnostics
 open System.IO
 open Types
 
+let registryKey = $"Software\\Classes\\{launcherScheme}"
+
 // Register the protocol handler to this application
 let registerURIWindows install =
     try
-        let key =
-            Registry.CurrentUser.CreateSubKey($"Software\\Classes\\{launcherScheme}", true)
+        let key = Registry.CurrentUser.CreateSubKey(registryKey, true)
 
         // same as reg structure created by 2016 launcher
         key.SetValue("", $"URL: {name} Protocol")
@@ -44,8 +45,6 @@ let runRegistrationCommand fileName (args: string array) =
     with e ->
         Error(FailedToRegister e)
 
-let chmodExec execPath = runRegistrationCommand "chmod" [| "+x"; execPath |]
-
 // Quote a path for a desktop file's Exec key. The quoting rules apply after the ones for every string value, where a backslash is written as 2, so each backslash the quoting adds has to be doubled as well.
 let escapeDesktopExecArg (value: string) =
     let sb = Text.StringBuilder()
@@ -59,25 +58,27 @@ let escapeDesktopExecArg (value: string) =
 
     sb.ToString()
 
-let registerURILinux install =
+let desktopFilename = $"{launcherScheme}.desktop"
+
+let applicationsFolder () =
     // $XDG_DATA_HOME, or ~/.local/share when it's not set; desktop files anywhere else are never found. Without DoNotVerify this is empty when the folder doesn't exist yet.
     let dataHome =
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify)
 
-    let applicationsDir = Path.Combine(dataHome, "applications")
+    Path.Combine(dataHome, "applications")
 
-    printfn "%s" applicationsDir
+let desktopPath () =
+    Path.Combine(applicationsFolder (), desktopFilename)
 
-    let execPath = launcherPath install
-    let desktopFilename = $"{name.ToLowerInvariant()}-launcher.desktop"
-    let desktopPath = Path.Combine(applicationsDir, desktopFilename)
+let writeDesktopFile install =
+    let path = desktopPath ()
 
-    let desktopContents =
+    let contents =
         $"""
 [Desktop Entry]
 Name={name} Launcher
 Comment=Handle {launcherScheme} links
-Exec="{escapeDesktopExecArg execPath}" %%U
+Exec="{escapeDesktopExecArg (launcherPath install)}" %%U
 Type=Application
 Terminal=false
 NoDisplay=false
@@ -85,15 +86,29 @@ Categories=Utility;Application;
 MimeType=x-scheme-handler/{launcherScheme};
 """
 
-    try
-        Directory.CreateDirectory applicationsDir |> ignore
-        File.WriteAllText(desktopPath, desktopContents)
+    Directory.CreateDirectory(Path.GetDirectoryName path) |> ignore
+    File.WriteAllText(path, contents)
 
-        match chmodExec execPath with
-        | Error e -> Error e
-        | Ok () ->
-            match runRegistrationCommand "xdg-mime" [| "default"; desktopFilename; $"x-scheme-handler/{launcherScheme}" |] with
-            | Error e -> Error e
-            | Ok () -> Ok install
+let registerURILinux install =
+    try
+        let launcher = launcherPath install
+        let execute = UnixFileMode.UserExecute ||| UnixFileMode.GroupExecute ||| UnixFileMode.OtherExecute
+        File.SetUnixFileMode(launcher, File.GetUnixFileMode launcher ||| execute)
+        writeDesktopFile install
+
+        runRegistrationCommand "xdg-mime" [| "default"; desktopFilename; $"x-scheme-handler/{launcherScheme}" |]
+        >>= fun () -> Ok install
     with e ->
         Error(FailedToRegister e)
+
+// whether the registered protocol handler is the launcher in this folder
+let opensLinks (folder: string) =
+    let folder = folder + string Path.DirectorySeparatorChar
+
+    try
+        if OperatingSystem.IsWindows() then
+            use key = Registry.CurrentUser.OpenSubKey $"{registryKey}\\shell\\open\\command"
+            not (isNull key) && (string (key.GetValue "")).Contains(folder, StringComparison.OrdinalIgnoreCase)
+        else
+            File.ReadAllText(desktopPath ()).Contains(escapeDesktopExecArg folder)
+    with _ -> false
