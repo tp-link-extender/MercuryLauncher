@@ -8,3 +8,5 @@
 /out
 /Deployer/Deployer
 /Deployer/Deployer.exe
+/Tests/bin
+/Tests/obj

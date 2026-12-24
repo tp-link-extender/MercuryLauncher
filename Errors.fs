@@ -55,11 +55,6 @@ let errorMessage =
     | ClientNotFound ->
         $"The {name} client was not found.\n\
         Please make sure that the client is installed and try again."
-    | FailedToRemoveOldVersions n ->
-        let ex = if n = 1 then "" else "s"
-
-        $"Failed to remove {n} old version{ex} of the {name} client.\n\
-        Please make sure write permissions are given to the versions directory."
     | FailedToLaunch ex ->
         $"Failed to launch {name}.\n\
         \n\

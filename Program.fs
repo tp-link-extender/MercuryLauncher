@@ -19,15 +19,11 @@ open Window
 let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket install =
     if ticket = "" then
         u.Trigger [ Text $"Clearing old versions..." ]
-        let r = clearOldVersions install
-
-        if r.IsOk then
-            u.Trigger [ Progress 100; Indeterminate false; Text "Done!" ]
-
-            c.Trigger(SuccessMessage $"{name} has been successfully installed and is ready to use!")
-
+        clearOldVersions install
+        u.Trigger [ Progress 100; Indeterminate false; Text "Done!" ]
+        c.Trigger(SuccessMessage $"{name} has been successfully installed and is ready to use!")
         // TODO: redirect to site
-        r
+        Ok()
     else
         u.Trigger [ Text $"Starting {name}..." ]
 
@@ -35,7 +31,7 @@ let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket install
         >>= trigger u [ Text $"Finishing up..." ]
         >>= checkThatItLaunchedCorrectly
         >>= trigger u [ Text $"Clearing old versions..." ]
-        >>= fun () -> clearOldVersions install
+        >>= fun () -> Ok(clearOldVersions install)
 
 let init ticket year (c: Event<Control>) (u: Event<Update list>) =
     u.Trigger [ Text $"Connecting to {name}..."; Indeterminate false ]
@@ -150,7 +146,11 @@ let initStudio year args (c: Event<Control>) (u: Event<Update list>) =
         | Ok manifest ->
             use client = new HttpClient()
             installVersion client u year studioPath manifest
-            >>= fun install -> startStudio args (studioPath install)
+            >>= fun install ->
+                startStudio args (studioPath install)
+                >>= fun studio ->
+                    clearOldVersions install
+                    Ok studio
         | Error (FailedToConnect _ | ManifestFailedToGet _ as failure) ->
             // Only fall back for availability failures, never failed verification.
             match installedVersionFolder year with

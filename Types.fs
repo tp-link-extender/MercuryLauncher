@@ -19,7 +19,6 @@ type ErrorType =
     | ClientMismatch of string
     | LauncherMismatch of string
     | ClientNotFound
-    | FailedToRemoveOldVersions of int
     | FailedToLaunch of exn
     | FailedToLaunchUmu of exn
     | FailedToRegister of exn
