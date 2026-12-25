@@ -4,7 +4,10 @@
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
 	<ItemGroup>
-		<Compile Include="Tests.fs" />
+		<Compile Include="Fixtures.fs" />
+		<Compile Include="CleanupTests.fs" />
+		<Compile Include="InstallTests.fs" />
+		<Compile Include="RuntimeTests.fs" />
 	</ItemGroup>
 	<ItemGroup>
 		<ProjectReference Include="../MercuryLauncher.fsproj" />
