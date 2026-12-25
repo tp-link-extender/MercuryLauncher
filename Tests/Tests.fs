@@ -180,8 +180,8 @@ let ``registering the handler only has to work without a ticket`` () =
     withBase (fun folder ->
         // there is no launcher in this folder to make executable, so registering it fails
         let install = install folder "missing"
-        Assert.True((Program.registerHandler "" install).IsError)
-        Assert.True((Program.registerHandler "ticket" install).IsOk))
+        Assert.True((registerHandler "" install).IsError)
+        Assert.True((registerHandler "ticket" install).IsOk))
 
 [<Fact>]
 let ``an archive can't write outside its install`` () =

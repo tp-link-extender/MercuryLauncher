@@ -36,9 +36,14 @@
 		<Compile Include="Proton.fs" />
 		<Compile Include="Wine.fs" />
 		<Compile Include="Launch.fs" />
+		<Compile Include="Errors.fs" />
 		<Compile Include="Register.fs" />
 		<Compile Include="Cleanup.fs" />
-		<Compile Include="Errors.fs" />
+		<Compile Include="Arguments.fs" />
+		<Compile Include="App.fs" />
+		<Compile Include="Player.fs" />
+		<Compile Include="Studio.fs" />
+		<Compile Include="Client.fs" />
 		<Compile Include="Program.fs" />
 	</ItemGroup>
 	<ItemGroup>
