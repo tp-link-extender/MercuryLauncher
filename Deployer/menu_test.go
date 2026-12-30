@@ -11,54 +11,66 @@ func TestPromptDeployment(t *testing.T) {
 		want deployment
 	}{
 		{
-			"desktop",
-			"1\r\n\"D:\\Client Build\"\r\n",
-			{
+			name: "desktop",
+			input: "1\r\n\"D:\\Client Build\"\r\n",
+			want: {
 				desktop: true,
 				release: `D:\Client Build`,
 			},
 		},
 		{
-			"desktop signed",
-			"1\n\n",
-			{
+			name: "desktop signed",
+			input: "1\n\n",
+			want: {
 				desktop: true,
 			},
 		},
 		{
-			"android",
-			"2\n",
-			{
+			name: "android",
+			input: "2\n",
+			want: {
 				android: true,
 			},
 		},
 		{
-			"both",
-			" 3 \nReleaseClient\n",
-			{
+			name: "both",
+			input: " 3 \nReleaseClient\n",
+			want: {
 				desktop: true,
 				android: true,
 				release: "ReleaseClient",
 			},
 		},
 		{
-			"both signed",
-			"3\n\n",
-			{
+			name: "both signed",
+			input: "3\n\n",
+			want: {
 				desktop: true,
 				android: true,
 			},
 		},
 		{
-			"retry",
-			"\n4\n2\n",
-			{
+			name: "retry",
+			input: "\n4\n2\n",
+			want: {
 				android: true,
 			},
 		},
-		{"cancel", "Q\n", {}},
-		{"closed input", "", {}},
-		{"missing path response", "3\n", {}},
+		{
+			name: "cancel",
+			input: "Q\n",
+			want: {},
+		},
+		{
+			name: "closed input",
+			input: "",
+			want: {},
+		},
+		{
+			name: "missing path response",
+			input: "3\n",
+			want: {},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out strings.Builder

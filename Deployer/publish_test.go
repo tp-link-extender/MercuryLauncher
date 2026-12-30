@@ -69,7 +69,6 @@ func TestPublishedArchiveKeepsItsBytes(t *testing.T) {
 	}
 
 	check(first.Bytes())
-
 	// a damaged archive is replaced
 	writeTestFile(t, path, first.String()[:first.Len()-9], 0o644)
 	check(second.Bytes())

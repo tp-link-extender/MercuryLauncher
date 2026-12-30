@@ -61,7 +61,6 @@ func addTree(w *tar.Writer, dir string) error {
 		defer file.Close()
 
 		contents := bufio.NewReader(file)
-
 		// The rest of the permissions depend on the umask of whoever runs the Deployer. Windows has no execute bits at all, so Linux programs are recognised by how they start.
 		start, err := contents.Peek(len(elfMagic))
 		if err != nil && err != io.EOF {

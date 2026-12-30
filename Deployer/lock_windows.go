@@ -6,7 +6,7 @@ import (
 )
 
 // FILE_FLAG_DELETE_ON_CLOSE, which the syscall package leaves out
-const deleteOnClose = 0x04000000
+const deleteOnClose = 0x0400_0000
 
 // lockDir stops other Deployers from locking the same directory until it's unlocked. The system unlocks it if the Deployer is interrupted.
 func lockDir(dir string) (unlock func(), err error) {

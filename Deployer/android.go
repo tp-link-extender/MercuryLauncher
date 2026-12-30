@@ -31,7 +31,7 @@ const (
 )
 
 var (
-	apkPackage = regexp.MustCompile(`(?m)^package: name='([^']+)' versionCode='([1-9][0-9]*)' versionName='([0-9A-Za-z._-]{1,64})'`)
+	apkPackage = regexp.MustCompile("(?m)^package: name='([^']+)' versionCode='([1-9][0-9]*)' versionName='([0-9A-Za-z._-]{1,64})'")
 	apkSigner = regexp.MustCompile(`(?m)^Signer #[0-9]+ certificate SHA-256 digest: ([^\r\n]+)`)
 )
 

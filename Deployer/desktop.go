@@ -17,7 +17,6 @@ var (
 		name + "Launcher_win-x64.exe": "./launchers/" + name + "Launcher.exe",
 		name + "Launcher_linux-x64": "./launchers/" + name + "Launcher",
 	}
-
 	// client archives are built per platform, so each platform downloads only its own runtime files; the base staging directory is shared and the platform staging directory (staging/<year>-<platform>) is overlaid on it
 	platforms = []string{"win-x64", "linux-x64"}
 )

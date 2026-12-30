@@ -42,7 +42,6 @@ func TestLockDir(t *testing.T) {
 	if _, err := lockDir(dir); err == nil {
 		t.Fatal("locked a directory which another process has locked")
 	}
-
 	// an interrupted deployment must not block the next one
 	child.Process.Kill()
 	child.Wait()

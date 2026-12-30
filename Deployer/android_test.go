@@ -85,13 +85,41 @@ func TestAndroidRelease(t *testing.T) {
 	for _, tc := range []struct {
 		name, certs, info string
 	}{
-		{"unknown certificate", strings.ReplaceAll(cert, androidSigner, "unknown"), apk},
-		{"multiple signers", cert + cert, apk},
-		{"debug", cert, apk + "application-debuggable\n"},
-		{"other app", cert, strings.ReplaceAll(apk, androidPackage, "other")},
-		{"another ABI", cert, strings.ReplaceAll(apk, "arm64-v8a", "x86")},
-		{"missing code", cert, strings.ReplaceAll(apk, "103", "")},
-		{"overflow", cert, strings.ReplaceAll(apk, "103", "2147483648")},
+		{
+			name: "unknown certificate",
+			certs: strings.ReplaceAll(cert, androidSigner, "unknown"),
+			info: apk,
+		},
+		{
+			name: "multiple signers",
+			certs: cert + cert,
+			info: apk,
+		},
+		{
+			name: "debug",
+			certs: cert,
+			info: apk + "application-debuggable\n",
+		},
+		{
+			name: "other app",
+			certs: cert,
+			info: strings.ReplaceAll(apk, androidPackage, "other"),
+		},
+		{
+			name: "another ABI",
+			certs: cert,
+			info: strings.ReplaceAll(apk, "arm64-v8a", "x86"),
+		},
+		{
+			name: "missing code",
+			certs: cert,
+			info: strings.ReplaceAll(apk, "103", ""),
+		},
+		{
+			name: "overflow",
+			certs: cert,
+			info: strings.ReplaceAll(apk, "103", "2147483648"),
+		},
 	} {
 		if _, err := parseAndroidRelease(tc.certs, tc.info); err == nil {
 			t.Errorf("accepted %s", tc.name)

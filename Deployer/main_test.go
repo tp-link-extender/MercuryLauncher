@@ -138,7 +138,6 @@ func TestSignedDeployment(t *testing.T) {
 			writeTestFile(t, path, content, 0o755)
 		}
 	}
-
 	// every file the signed manifest names must be served with the size and hash it gives
 	check := func() {
 		t.Helper()
