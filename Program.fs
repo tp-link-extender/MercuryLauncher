@@ -22,8 +22,11 @@ let launcherMain args =
                 printfn $"{message}"
                 exit 1
 
-    // start app as a thread
-    startApp (installAndPlay ticket version)
+    let mutable running = System.Threading.Tasks.Task.CompletedTask
+    let status = startApp (installAndPlay (fun t -> running <- t) ticket version)
+    // The window can close as soon as the Player starts. Keep its relay alive until the Player exits.
+    running.GetAwaiter().GetResult()
+    status
 
 // `mercurylauncher studio [2013|2016] [args]` updates and starts Studio, and `mercurylauncher client [2013|2016] [args]` starts an installed client
 [<EntryPoint; STAThread>]

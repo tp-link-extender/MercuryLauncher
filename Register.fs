@@ -14,17 +14,22 @@ let registryKey = $"Software\\Classes\\{launcherScheme}"
 // Register the protocol handler to this application
 let registerURIWindows install =
     try
-        let key = Registry.CurrentUser.CreateSubKey(registryKey, true)
+        let exePath = launcherPath install
+
+        // A missing launcher must leave the existing protocol handler intact.
+        if not (File.Exists exePath) then
+            raise (FileNotFoundException("Launcher not found.", exePath))
+
+        use key = Registry.CurrentUser.CreateSubKey(registryKey, true)
 
         // same as reg structure created by 2016 launcher
         key.SetValue("", $"URL: {name} Protocol")
         key.SetValue("URL Protocol", "")
 
-        let shellKey = key.CreateSubKey "shell"
-        let openKey = shellKey.CreateSubKey "open"
-        let commandKey = openKey.CreateSubKey "command"
+        use shellKey = key.CreateSubKey "shell"
+        use openKey = shellKey.CreateSubKey "open"
+        use commandKey = openKey.CreateSubKey "command"
 
-        let exePath = launcherPath install
         commandKey.SetValue("", $"\"{exePath}\" \"%%1\"")
 
         Ok install

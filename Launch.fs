@@ -3,6 +3,8 @@ module Launch
 open Paths
 open System
 open System.Diagnostics
+open System.Net.Http
+open System.Threading
 open Types
 open Wine
 
@@ -24,16 +26,36 @@ let startProgram (windowsEnvironment: (string * string) list) (exePath: string) 
         with e ->
             Error(FailedToLaunchWine e)
 
-let launch ticket install =
-    startProgram [] (playerPath install) [|
-        "--play"
-        "-a"
-        authUrl
-        "-t"
-        authTicket
-        "-j"
-        joinUrl ticket install.Year
-    |]
+// Preserve the signed bytes through the pipe. The Client verifies the signature before parsing the JSON.
+let startWithConfig (exePath: string) (args: string array) (config: byte array) =
+    if config.Length = 0 || config.Length > 65536 then
+        invalidArg "config" "Invalid game configuration length"
+    let info = processInfo exePath args
+    info.RedirectStandardInput <- true
+    let player = Process.Start info
+    try
+        use timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20.0))
+        use stream = player.StandardInput.BaseStream
+        stream.WriteAsync(config, 0, config.Length, timeout.Token).GetAwaiter().GetResult()
+        player
+    with _ ->
+        player.Dispose()
+        reraise ()
 
-let checkThatItLaunchedCorrectly (p: Process) =
-    if p.HasExited then Error ClientNotFound else Ok()
+let launch session install =
+    let endpoint = joinUrl session install.Year
+    let arguments source = [| "--play"; "-a"; authUrl; "-t"; authTicket; "-j"; source |]
+
+    if OperatingSystem.IsWindows() && install.Year = Client2016 then
+        try
+            use handler = new HttpClientHandler(AllowAutoRedirect = false, UseCookies = false)
+
+            use http =
+                new HttpClient(handler, Timeout = TimeSpan.FromSeconds(15.0), MaxResponseContentBufferSize = 65536L)
+
+            let bytes = http.GetByteArrayAsync(endpoint).GetAwaiter().GetResult()
+            Ok(startWithConfig (playerPath install) (arguments "mercury-signed-config") bytes)
+        with e ->
+            Error(FailedToLaunch e)
+    else
+        startProgram [] (playerPath install) (arguments endpoint)

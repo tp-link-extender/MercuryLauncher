@@ -15,7 +15,7 @@ let commandYear (args: string array) =
     | Some year -> year, Array.tail args
     | None -> Client2013, args
 
-// Mercury Core issues each play session a 20-character SurrealDB record id made of lowercase alphanumeric characters.
+// Mercury Core issues each play session a single-use 20-character launch code made of lowercase alphanumeric characters.
 let isValidTicket (ticket: string) =
     ticket.Length = 20
     && (ticket |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')))

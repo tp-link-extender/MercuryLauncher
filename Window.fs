@@ -12,7 +12,6 @@ open Avalonia.Themes.Fluent
 open Config
 open Microsoft.FSharp.Control
 open System
-open System.Threading
 open Avalonia.Threading
 
 type Update =
@@ -156,7 +155,7 @@ let view (u: IEvent<Update list>) =
 
         Grid.create [ Grid.children [ bg; fg ] ])
 
-type MainWindow(xfn) as this =
+type MainWindow(xfn, shutdown: int -> unit) as this =
     inherit HostWindow()
 
     let controlEvent = new Event<Control>()
@@ -209,9 +208,8 @@ type MainWindow(xfn) as this =
                 // defer the exit to the UI thread; if a message popup is open, wait for the user to close it (its Closed handler triggers Shutdown again, at which point this can actually exit)
                 Dispatcher.UIThread.Post(fun () ->
                     if not popupOpen then
-                        printfn "Byebye"
-                        Thread.Sleep 100 // give the UI a chance to update before closing
-                        Environment.Exit(if hadError then 1 else 0)))
+                        // Return to launcherMain so it can keep the relay alive until the Player exits.
+                        shutdown (if hadError then 1 else 0)))
         |> ignore
 
     override _.Render(context: DrawingContext) : unit = base.Render(context: DrawingContext)
@@ -231,5 +229,6 @@ type App(xfn) =
 
     override this.OnFrameworkInitializationCompleted() =
         match this.ApplicationLifetime with
-        | :? IClassicDesktopStyleApplicationLifetime as desktopLifetime -> desktopLifetime.MainWindow <- MainWindow xfn
+        | :? IClassicDesktopStyleApplicationLifetime as desktopLifetime ->
+            desktopLifetime.MainWindow <- MainWindow(xfn, fun code -> desktopLifetime.Shutdown(code))
         | _ -> ()

@@ -71,3 +71,11 @@ let ``an archive can't write outside its install`` () =
         Assert.True((untarClient playerPath install archive).IsError)
         Assert.Empty(Directory.GetFiles(folder, "escaped", SearchOption.AllDirectories))
         Assert.False(Directory.Exists(versionPath install)))
+
+[<Fact>]
+let ``both Clients receive only a session reference over HTTPS`` () =
+    for year in [ Client2013; Client2016 ] do
+        let uri = Uri(joinUrl "local-session" year)
+        Assert.Equal("https", uri.Scheme)
+        Assert.Equal("?session=local-session", uri.Query)
+        Assert.Equal((if year = Client2013 then "/game/join" else "/game/join/2016"), uri.AbsolutePath)

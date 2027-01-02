@@ -8,12 +8,13 @@ open Launch
 open Manifest
 open Paths
 open Register
+open System
 open System.Net.Http
 open Types
 open Window
 open Wine
 
-let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket install =
+let launchAndComplete connected (c: Event<Control>) (u: Event<Update list>) ticket install =
     if ticket = "" then
         u.Trigger [ Text $"Clearing old versions..." ]
         clearOldVersions install
@@ -24,13 +25,29 @@ let launchAndComplete (c: Event<Control>) (u: Event<Update list>) ticket install
     else
         u.Trigger [ Text $"Starting {name}..." ]
 
-        launch ticket install
-        >>= trigger u [ Text $"Finishing up..." ]
-        >>= checkThatItLaunchedCorrectly
-        >>= trigger u [ Text $"Clearing old versions..." ]
-        >>= fun () -> Ok(clearOldVersions install)
+        let relay = new Relay.GameRelay()
+        try
+            let session = relay.Connect(install.Year, ticket).GetAwaiter().GetResult()
+            match launch session install with
+            | Ok player when not player.HasExited ->
+                connected (task {
+                    use active = relay
+                    do! active.Run(player)
+                })
+                u.Trigger [ Text "Clearing old versions..." ]
+                Ok(clearOldVersions install)
+            | Ok player ->
+                player.Dispose()
+                (relay :> IDisposable).Dispose()
+                Error ClientNotFound
+            | Error error ->
+                (relay :> IDisposable).Dispose()
+                Error error
+        with e ->
+            (relay :> IDisposable).Dispose()
+            Error(FailedToLaunch e)
 
-let installAndPlay ticket year (c: Event<Control>) (u: Event<Update list>) =
+let installAndPlay connected ticket year (c: Event<Control>) (u: Event<Update list>) =
     u.Trigger [ Text $"Connecting to {name}..."; Indeterminate false ]
 
     use client = new HttpClient()
@@ -42,7 +59,7 @@ let installAndPlay ticket year (c: Event<Control>) (u: Event<Update list>) =
         >>= fun install -> ensureRuntime u |> Result.map (fun () -> install)
         >>= trigger u [ Text "Registering protocol..." ]
         >>= registerHandler ticket
-        >>= launchAndComplete c u ticket
+        >>= launchAndComplete connected c u ticket
 
     match result with
     | Ok _ ->
