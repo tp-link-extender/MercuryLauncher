@@ -1,6 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
 		<OutputType>Exe</OutputType>
+		<!-- The Windows relay stays alive after the launcher window closes. Do not give it a console. -->
+		<OutputType Condition="$(RuntimeIdentifier.StartsWith('win-')) Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))">WinExe</OutputType>
 		<DebugType>None</DebugType>
 
 		<!-- bundle everything into a single executable -->
